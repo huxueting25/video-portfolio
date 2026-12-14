@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>Echocalypse - Playable</title>
+    <link rel="preload" as="image" href="./assets/poster-1.jpg">
     <style>
         * {
             margin: 0;
@@ -58,6 +59,10 @@
         }
         .video-container video.back {
             opacity: 0; z-index: 1;
+        }
+        /* 常驻预热层：保持解码器就绪，切换时直接提升为 front/back */
+        .video-container video.warm {
+            opacity: 0; z-index: 0; pointer-events: none;
         }
 
         /* 右上角下载徽章 */
@@ -343,7 +348,7 @@
     <div class="playable-container">
         <!-- 双视频叠化 -->
         <div class="video-container">
-            <video id="videoA" class="front" autoplay muted loop playsinline webkit-playsinline preload="auto" poster="./assets/poster-1.jpg"></video>
+            <video id="videoA" class="front" autoplay muted loop playsinline webkit-playsinline preload="auto" fetchpriority="high" poster="./assets/poster-1.jpg"></video>
             <video id="videoB" class="back"  autoplay muted loop playsinline webkit-playsinline></video>
         </div>
 
@@ -401,8 +406,8 @@
         let voiceSource = null;
         let voiceGainNode = null;
 
-        const videoA  = document.getElementById('videoA');
-        const videoB  = document.getElementById('videoB');
+        let videoA  = document.getElementById('videoA');
+        let videoB  = document.getElementById('videoB');
         const track   = document.getElementById('characterTrack');
         const prevBtn = document.getElementById('prevBtn');
         const nextBtn = document.getElementById('nextBtn');
@@ -424,6 +429,40 @@
 
         function getBack() {
             return frontIsA ? videoB : videoA;
+        }
+
+        // 常驻热视频池：src -> 已解码首帧的 video 元素
+        const warmPool = new Map();
+        const videoContainer = document.querySelector('.video-container');
+        function makeWarmEl(src, full = true) {
+            const v = document.createElement('video');
+            v.className = 'warm';
+            v.preload = full ? 'auto' : 'metadata';
+            v.setAttribute('playsinline', '');
+            v.setAttribute('webkit-playsinline', '');
+            v.setAttribute('muted', '');
+            v.muted = true;
+            v.defaultMuted = true;
+            v.playsInline = true;
+            v.setAttribute('loop', '');
+            v.src = src;
+            videoContainer.appendChild(v);
+            v.load();
+            // 触发一次解码，确保首帧已就绪（HAVE_CURRENT_DATA 以上）；pick 视频只拉头部
+            if (full) {
+                let warmed = false;
+                const warmUp = () => {
+                    if (warmed) return;
+                    warmed = true;
+                    const pr = v.play();
+                    if (pr && typeof pr.then === 'function') {
+                        pr.then(() => { try { v.pause(); } catch (e) {} }).catch(() => {});
+                    }
+                };
+                v.addEventListener('loadeddata', warmUp, { once: true });
+                setTimeout(warmUp, 2000);
+            }
+            return v;
         }
 
         function resetVideoElement(videoEl) {
@@ -652,50 +691,91 @@
         }
 
         function crossfadeVideo(newSrc, onDone, noLoop, rate, muted = true, volume = 1) {
-            const back = getBack();
             const front = getFront();
-            back.pause();
-            back.style.transition = '';
+            let back = getBack();
+            let hitWarm = false;
+
+            // 命中常驻热池：直接提升该元素，跳过 src/load()，零网络、零重新解码
+            const warm = warmPool.get(newSrc);
+            if (warm && warm !== front && warm !== back) {
+                const oldBack = back;
+                oldBack.pause();
+                oldBack.className = 'warm';
+                oldBack.style.cssText = '';
+                const oldSrc = oldBack.getAttribute('src');
+                if (oldSrc && characters.some(c => c.video === oldSrc || c.pickVideo === oldSrc) && !warmPool.has(oldSrc)) {
+                    warmPool.set(oldSrc, oldBack);
+                } else {
+                    oldBack.remove();
+                }
+                warm.className = 'back';
+                warm.style.cssText = '';
+                warm.addEventListener('timeupdate', handleSeamlessLoop);
+                if (frontIsA) videoB = warm; else videoA = warm;
+                back = warm;
+                warmPool.delete(newSrc);
+                hitWarm = true;
+            }
+            // back 本来就装着目标视频（例如切回上一个角色）时，不必重新 load()
+            if (back.getAttribute('src') === newSrc) hitWarm = true;
+
             front.style.transition = '';
-            back.style.opacity = '';
-            back.style.zIndex = '';
             front.style.opacity = '';
             front.style.zIndex = '';
-            back.src = newSrc;
-            back.currentTime = 0;
+            back.style.transition = '';
+            back.style.opacity = '';
+            back.style.zIndex = '';
+            back.pause();
+            try { if (back.readyState >= 2 && back.currentTime > 0.05) back.currentTime = 0; } catch (e) {}
             if (noLoop) back.removeAttribute('loop');
             else back.setAttribute('loop', '');
             prepareVideoForInlinePlayback(back, muted, volume);
             back.playbackRate = rate || 1;
-            back.load();
+            if (!hitWarm) {
+                back.src = newSrc;
+                back.load();
+            }
             safePlay(back);
-            // 等后层渲染第一帧再叠化
+
+            // 等后层真正有可渲染帧再叠化；等待期间旧画面继续播放，不黑屏。
+            // 用事件 + setTimeout 驱动，避免 rAF 在后台/节流时被冻结导致切换卡死。
+            let swapped = false;
             const doSwap = () => {
-                back.classList.remove('back');
+                if (swapped) return;
+                swapped = true;
+                back.classList.remove('back', 'warm');
                 back.classList.add('front');
                 front.classList.remove('front');
                 front.classList.add('back');
                 front.pause();
-                front.currentTime = 0;
+                try { if (front.readyState >= 2 && front.currentTime > 0.05) front.currentTime = 0; } catch (e) {}
                 frontIsA = !frontIsA;
-                if (onDone) setTimeout(onDone, 250);
-                else setTimeout(() => { isAnimating = false; }, 250);
+                // 刚离开的角色回归热池，来回切换也能命中
+                const leaveSrc = front.getAttribute('src');
+                if (leaveSrc && characters.some(c => c.video === leaveSrc) && !warmPool.has(leaveSrc)) {
+                    front.style.opacity = '';
+                    front.style.zIndex = '';
+                    warmPool.set(leaveSrc, front);
+                }
+                if (onDone) setTimeout(onDone, 120);
+                else setTimeout(() => { isAnimating = false; }, 120);
             };
-            if (back.currentTime > 0) {
+            const ready = () => back.readyState >= 2 || back.currentTime > 0;
+            if (ready()) {
                 trackDisplayedOnce();
                 doSwap();
             } else {
-                let waited = 0;
+                const onReady = () => { trackDisplayedOnce(); doSwap(); };
+                back.addEventListener('loadeddata', onReady, { once: true });
+                back.addEventListener('canplay', onReady, { once: true });
+                back.addEventListener('playing', onReady, { once: true });
+                const t0 = Date.now();
                 const check = () => {
-                    if (back.currentTime > 0 || waited > 1000) {
-                        trackDisplayedOnce();
-                        doSwap();
-                        return;
-                    }
-                    waited += 16;
-                    requestAnimationFrame(check);
+                    if (swapped) return;
+                    if (ready() || Date.now() - t0 > 3500) { onReady(); return; }
+                    setTimeout(check, 16);
                 };
-                requestAnimationFrame(check);
+                setTimeout(check, 16);
             }
         }
 
@@ -704,8 +784,10 @@
             switchToCharacter(targetIdx);
         }
 
+        let pendingSwitch = null;
         function switchToCharacter(targetIdx) {
-            if (isAnimating || hasPicked || targetIdx === currentIndex) return;
+            if (hasPicked || targetIdx === currentIndex) return;
+            if (isAnimating) { pendingSwitch = targetIdx; return; }
             isAnimating = true;
             dialogueOverlay.classList.remove('visible');
             resetAudio();
@@ -715,7 +797,13 @@
             applyPositions(currentIndex);
             inIdleMode = true;
             currentIdleSrc = characters[currentIndex].video;
-            crossfadeVideo(currentIdleSrc, () => { isAnimating = false; }, false, characters[currentIndex].rate);
+            crossfadeVideo(currentIdleSrc, () => {
+                isAnimating = false;
+                if (pendingSwitch !== null) {
+                    const t = pendingSwitch; pendingSwitch = null;
+                    if (t !== currentIndex) switchToCharacter(t);
+                }
+            }, false, characters[currentIndex].rate);
         }
 
         prevBtn.addEventListener('click', () => switchByDirection(-1));
@@ -735,9 +823,10 @@
                 back.style.transition = 'none';
                 front.style.transition = 'none';
                 safePlay(back);
-                // 等待后层真正渲染一帧再瞬时切
+                // 等待后层真正渲染一帧再瞬时切（setTimeout 驱动，避免后台节流时 rAF 冻结）
+                const t0 = Date.now();
                 const waitForFrame = () => {
-                    if (back.currentTime > 0 && back.readyState >= 2) {
+                    if (back.readyState >= 2 || back.currentTime > 0 || Date.now() - t0 > 3000) {
                         back.muted = true;
                         back.volume = 1;
                         back.style.opacity = '1';
@@ -746,15 +835,15 @@
                         front.style.zIndex = '1';
                         frontIsA = !frontIsA;
                         seamlessPreloaded = false;
-                        requestAnimationFrame(() => {
+                        setTimeout(() => {
                             back.style.transition = '';
                             front.style.transition = '';
-                        });
+                        }, 16);
                     } else {
-                        requestAnimationFrame(waitForFrame);
+                        setTimeout(waitForFrame, 16);
                     }
                 };
-                requestAnimationFrame(waitForFrame);
+                setTimeout(waitForFrame, 16);
             }
         }
         videoA.addEventListener('timeupdate', handleSeamlessLoop);
@@ -913,28 +1002,42 @@
         inIdleMode = true;
         applyPositions(0);
 
-        // 首屏优先：不在开始时并发预加载 6 个视频（约 60MB），避免抢占首屏带宽
-        const preloadPool = [];
+        // 常驻热视频池：三个角色的 idle 视频各占一个已解码元素，切换零等待。
+        // 顺序按"相邻优先"，pick 视频（最大 25MB）排到最后且间隔更长，绝不抢首屏/切换带宽。
         let preloadScheduled = false;
         function schedulePreload() {
             if (preloadScheduled) return;
             preloadScheduled = true;
-            const list = [];
-            characters.forEach(ch => list.push(ch.video, ch.pickVideo));
-            const rest = list.filter(src => src !== currentIdleSrc);
+            const n = characters.length;
+            const order = [];
+            for (let d = 1; d < n; d++) {
+                order.push(characters[(currentIndex + d) % n].video);
+                order.push(characters[(currentIndex - d + n) % n].video);
+            }
+            const idleList = [];
+            order.forEach(src => { if (src !== currentIdleSrc && !idleList.includes(src)) idleList.push(src); });
+            const pickList = characters.map(ch => ch.pickVideo);
+            const queue = idleList.concat(pickList);
             let i = 0;
-            // 首帧稳定后，每隔 2s 串行启动一个预热，最多两个视频同时在传
             const next = () => {
-                if (i >= rest.length) return;
-                const v = document.createElement('video');
-                v.preload = 'auto';
-                prepareVideoForInlinePlayback(v, true, 1);
-                v.src = rest[i++];
-                v.load();
-                preloadPool.push(v);
-                setTimeout(next, 2000);
+                if (i >= queue.length) return;
+                const src = queue[i++];
+                if (!warmPool.has(src)) warmPool.set(src, makeWarmEl(src, i <= idleList.length));
+                if (i === idleList.length) {
+                    // 就绪复查：仍只有 metadata 的角色视频再触发一次解码
+                    setTimeout(() => {
+                        idleList.forEach(k => {
+                            const v = warmPool.get(k);
+                            if (v && v.readyState < 2) {
+                                const pr = v.play();
+                                if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+                            }
+                        });
+                    }, 2500);
+                }
+                setTimeout(next, i <= idleList.length ? 350 : 3000);
             };
-            setTimeout(next, 1200);
+            setTimeout(next, 300);
         }
 
         videoA.src = currentIdleSrc;
