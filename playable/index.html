@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Echocalypse - Playable</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #000;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        /* 高清 9:16 竖屏容器 - 保持原始竖版比例，避免在宽屏预览里被拉伸发糊 */
+        .playable-container {
+            width: min(100vw, calc(100vh * 9 / 16));
+            height: min(100vh, calc(100vw * 16 / 9));
+            height: min(100dvh, calc(100vw * 16 / 9));
+            max-width: 100vw;
+            max-height: 100vh;
+            background: #000;
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            overflow: hidden;
+        }
+
+        /* 视频层 */
+        .video-container {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: #000;
+            z-index: 1;
+        }
+
+        .video-container video {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            object-fit: cover;
+            transition: opacity 0.25s ease;
+        }
+
+        .video-container video.front {
+            opacity: 1; z-index: 2;
+        }
+        .video-container video.back {
+            opacity: 0; z-index: 1;
+        }
+
+        /* 右上角下载徽章 */
+        .download-badge {
+            position: absolute;
+            top: clamp(2px, 0.5vh, 8px);
+            right: clamp(10px, 2vw, 20px);
+            width: clamp(78px, 12vw, 108px);
+            height: auto;
+            z-index: 20;
+            pointer-events: auto;
+            cursor: pointer;
+            filter: drop-shadow(0 2px 6px rgba(0,0,0,0.4));
+            animation: badgePulse 2.5s ease-in-out infinite;
+        }
+        @keyframes badgePulse {
+            0%, 100% { transform: scale(1); }
+            50%      { transform: scale(1.15); }
+        }
+
+        /* 左上角 J-GAME logo */
+        .jgame-logo {
+            position: absolute;
+            top: clamp(12px, 2vh, 20px);
+            left: clamp(12px, 2vw, 20px);
+            width: clamp(96px, 17vw, 150px);
+            height: auto;
+            z-index: 20;
+            pointer-events: none;
+            object-fit: contain;
+            filter: drop-shadow(0 2px 6px rgba(0,0,0,0.45));
+        }
+
+        /* 对白气泡 - 角色脸部旁 */
+        .dialogue-overlay {
+            position: absolute;
+            top: clamp(18px, 4vh, 50px);
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 15;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.4s ease;
+            max-width: 60vw;
+            width: fit-content;
+        }
+        .dialogue-overlay.visible {
+            opacity: 1;
+            animation: bubbleFloat 3s ease-in-out infinite;
+        }
+        @keyframes bubbleFloat {
+            0%, 100% { transform: translateX(-50%) translateY(0); }
+            50%      { transform: translateX(-50%) translateY(-5px); }
+        }
+
+        .dialogue-bubble {
+            position: relative;
+            background: rgba(255, 255, 255, 0.94);
+            color: #3a2030;
+            padding: clamp(8px, 1.6vh, 14px) clamp(14px, 4vw, 24px);
+            border-radius: 14px;
+            font-size: clamp(15px, 2.5vw, 22px);
+            font-weight: 500;
+            font-style: italic;
+            line-height: 1.35;
+            text-align: center;
+            border: 1.5px solid #ffb4c8;
+            box-shadow:
+                0 4px 16px rgba(0, 0, 0, 0.25),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+            backdrop-filter: blur(2px);
+            -webkit-backdrop-filter: blur(2px);
+        }
+
+        /* 气泡尾巴 - 指向下方角色脸部 */
+        .dialogue-bubble::after {
+            content: '';
+            position: absolute;
+            bottom: -9px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 0;
+            height: 0;
+            border-left: 9px solid transparent;
+            border-right: 9px solid transparent;
+            border-top: 11px solid rgba(255, 255, 255, 0.94);
+        }
+        .dialogue-bubble::before {
+            content: '';
+            position: absolute;
+            bottom: -11px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 0;
+            height: 0;
+            border-left: 9px solid transparent;
+            border-right: 9px solid transparent;
+            border-top: 11px solid #ffb4c8;
+        }
+
+        /* 角色切换层 */
+        .character-carousel {
+            position: absolute;
+            bottom: clamp(125px, 20vh, 175px);
+            left: 0; right: 0;
+            height: clamp(160px, 26vh, 230px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: clamp(6px, 1.5vw, 14px);
+            z-index: 10;
+            pointer-events: none;
+        }
+        .character-carousel > * { pointer-events: auto; }
+
+        /* 三角箭头 */
+        .arrow-btn {
+            width: clamp(34px, 6vw, 50px);
+            height: clamp(34px, 6vw, 50px);
+            background: rgba(255,255,255,0.15);
+            border: 1.5px solid rgba(255,255,255,0.7);
+            border-radius: 50%;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #fff;
+            font-size: clamp(15px, 2.5vw, 22px);
+            font-weight: bold;
+            flex-shrink: 0;
+            backdrop-filter: blur(4px);
+            -webkit-backdrop-filter: blur(4px);
+            transition: transform 0.2s ease, background 0.2s ease;
+        }
+        .arrow-btn:hover  { background: rgba(255,255,255,0.3); transform: scale(1.1); }
+        .arrow-btn:active { transform: scale(0.95); }
+
+        /* 角色卡片轨道 */
+        .character-track {
+            flex: 1; height: 100%;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 正方形卡片 */
+        .character-card {
+            position: absolute;
+            border-radius: clamp(8px, 1.5vw, 14px);
+            background-size: cover;
+            background-position: center;
+            cursor: pointer;
+            transition: all 0.45s cubic-bezier(0.25, 0.1, 0.25, 1);
+            border: 2px solid rgba(255,255,255,0.2);
+            overflow: hidden;
+            will-change: transform, left, right, width, height, opacity, border, box-shadow;
+            width:  clamp(62px, 10vw, 84px);
+            height: clamp(62px, 10vw, 84px);
+        }
+
+        /* 左侧 */
+        .character-card.left {
+            left: calc(50% - clamp(115px, 22vw, 185px));
+            width:  clamp(56px, 9vw, 76px);
+            height: clamp(56px, 9vw, 76px);
+            bottom: clamp(22px, 4vh, 40px);
+            transform: translateY(0) rotate(-8deg);
+            opacity: 0.7;
+            box-shadow: 0 clamp(3px, 0.6vh, 8px) clamp(8px, 2vh, 16px) rgba(0,0,0,0.5);
+        }
+
+        /* 右侧 */
+        .character-card.right {
+            left: auto;
+            right: calc(50% - clamp(115px, 22vw, 185px));
+            width:  clamp(56px, 9vw, 76px);
+            height: clamp(56px, 9vw, 76px);
+            bottom: clamp(22px, 4vh, 40px);
+            transform: translateY(0) rotate(8deg);
+            box-shadow: 0 clamp(3px, 0.6vh, 8px) clamp(8px, 2vh, 16px) rgba(0,0,0,0.5);
+        }
+
+        /* 中间选中 */
+        .character-card.active {
+            width:  clamp(90px, 15vw, 130px);
+            height: clamp(90px, 15vw, 130px);
+            left: 50%; right: auto; bottom: 0;
+            transform: translateX(-50%) translateY(clamp(-50px, -8vh, -70px));
+            opacity: 1;
+            border: clamp(2px, 0.35vw, 3px) solid rgba(255,255,255,0.9);
+            box-shadow:
+                0 0 clamp(16px, 3vw, 30px) rgba(255,255,255,0.4),
+                0 clamp(4px, 1vh, 10px) clamp(10px, 2.5vh, 24px) rgba(0,0,0,0.6);
+            z-index: 5;
+        }
+
+        /* 名字标签 */
+        .character-label {
+            position: absolute;
+            bottom: clamp(-20px, -3vh, -22px);
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.6);
+            color: #fff;
+            padding: clamp(3px, 0.5vh, 5px) clamp(8px, 1.6vw, 13px);
+            border-radius: 10px;
+            font-size: clamp(11px, 1.8vw, 16px);
+            font-weight: 600;
+            white-space: nowrap;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+        }
+        .character-card.active .character-label { opacity: 1; }
+
+        /* CTA 按钮区 */
+        .cta-area {
+            position: absolute;
+            bottom: clamp(90px, 14vh, 130px);
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 10;
+            width: clamp(220px, 72vw, 340px);
+            display: flex;
+            justify-content: center;
+            gap: clamp(10px, 2.5vw, 18px);
+        }
+
+        .cta-button {
+            height: clamp(50px, 7vh, 64px);
+            background: linear-gradient(135deg, #ffb23f 0%, #ff6a00 100%);
+            border: none;
+            border-radius: clamp(10px, 1.8vw, 16px);
+            color: white;
+            font-size: clamp(16px, 2.5vw, 22px);
+            font-weight: 700;
+            cursor: pointer;
+            letter-spacing: 1px;
+            box-shadow: 0 clamp(4px, 0.8vh, 8px) clamp(12px, 2.5vh, 24px) rgba(255,106,0,0.55);
+            transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+        }
+        .cta-button:hover  { transform: translateY(-2px); box-shadow: 0 clamp(5px, 1vh, 10px) clamp(16px, 3vh, 30px) rgba(255,106,0,0.75); }
+        .cta-button:active { transform: scale(0.97); }
+
+        /* 单按钮 */
+        .cta-single { width: 100%; }
+        /* 双按钮 */
+        .cta-half  { width: 50%; }
+
+        /* Try Again 蓝色按钮 */
+        .cta-secondary {
+            background: linear-gradient(135deg, #5b8cff 0%, #1f63ff 100%);
+            border: none;
+            box-shadow: 0 clamp(4px, 0.8vh, 8px) clamp(12px, 2.5vh, 24px) rgba(31,99,255,0.5);
+        }
+        .cta-secondary:hover { background: linear-gradient(135deg, #73a0ff 0%, #2f6ae8 100%); box-shadow: 0 clamp(5px, 1vh, 10px) clamp(16px, 3vh, 30px) rgba(31,99,255,0.7); }
+        /* 返回作品集角标（仅作品集展示用，独立于试玩逻辑） */
+        .pf-back-badge {
+            position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+            z-index: 9999; display: inline-flex; align-items: center; gap: 6px;
+            padding: 7px 14px; border-radius: 999px;
+            background: rgba(8, 12, 28, 0.72); color: #fff;
+            font-size: 12px; font-weight: 600; letter-spacing: 0.3px;
+            text-decoration: none; backdrop-filter: blur(8px);
+            border: 1px solid rgba(255,255,255,0.18);
+            box-shadow: 0 4px 18px rgba(0,0,0,0.35);
+            -webkit-tap-highlight-color: transparent;
+        }
+        .pf-back-badge:hover { background: rgba(31, 99, 255, 0.85); }
+    </style>
+</head>
+<body>
+    <a class="pf-back-badge" href="https://huxueting25.github.io/video-portfolio/" target="_blank" rel="noopener">← 返回作品集</a>
+    <div class="playable-container">
+        <!-- 双视频叠化 -->
+        <div class="video-container">
+            <video id="videoA" class="front" autoplay muted loop playsinline webkit-playsinline></video>
+            <video id="videoB" class="back"  autoplay muted loop playsinline webkit-playsinline></video>
+        </div>
+
+        <!-- 右上角下载徽章 -->
+        <img src="./assets/download-badge.png" class="download-badge" alt="Download">
+
+        <!-- 左上角 J-GAME logo -->
+        <img src="./assets/jgame-logo.png" class="jgame-logo" alt="J-GAME">
+
+        <!-- 对白气泡 -->
+        <div class="dialogue-overlay" id="dialogueOverlay">
+            <div class="dialogue-bubble" id="dialogueText"></div>
+        </div>
+        <!-- 配音 -->
+        <audio id="voiceAudio" preload="auto"></audio>
+        <!-- BGM -->
+        <audio id="bgmAudio" preload="auto"></audio>
+        <!-- Idle 循环音频：所有 idle 角色共用 -->
+        <audio id="idleAudio" src="./assets/idle-audio.mp3" preload="auto" loop></audio>
+
+        <!-- 角色切换栏 -->
+        <div class="character-carousel">
+            <button class="arrow-btn" id="prevBtn">◀</button>
+            <div class="character-track" id="characterTrack"></div>
+            <button class="arrow-btn" id="nextBtn">▶</button>
+        </div>
+
+        <!-- CTA 按钮 -->
+        <div class="cta-area" id="ctaArea">
+            <button class="cta-button cta-single" id="pickBtn">PICK</button>
+            <button class="cta-button cta-half cta-secondary" id="retryBtn" style="display:none">TRY AGAIN</button>
+            <button class="cta-button cta-half" id="playNowBtn" style="display:none">PLAY NOW</button>
+        </div>
+    </div>
+
+    <script>
+        const characters = [
+            { id: 1, name: 'Eton',   video: './assets/video-1.mp4', pickVideo: './assets/pick-1.mp4', thumb: './assets/thumb-1.jpg', line: 'Wanna play the chain game with me?', voice: './assets/eton-pick-voice.mp3?v=1', bgm: './assets/eton-pick-bgm.mp3?v=1', bgmLoop: false, bgmVolume: 0.45, voiceGain: 1, rate: 1.3 },
+            { id: 2, name: 'Alice',  video: './assets/video-2.mp4', pickVideo: './assets/pick-2.mp4', thumb: './assets/thumb-2.jpg', line: 'Can you tie it for me?', voice: './assets/alice-pick-voice.mp3?v=1', bgm: './assets/alice-pick-bgm.mp3?v=1', bgmLoop: false, bgmVolume: 0.35, voiceGain: 3.0, dialogueDelay: 1300 },
+            { id: 3, name: 'Mirage', video: './assets/video-3.mp4', pickVideo: './assets/pick-3.mp4?v=3', thumb: './assets/thumb-3.jpg', line: 'Will you take me in?', voice: './assets/voice-3.mp3', useVideoAudio: true, videoAudioVolume: 0.35, voiceGain: 0.85 }
+        ];
+
+        let currentIndex = 0;
+        let isAnimating  = false;
+        let frontIsA     = true;
+        let hasPicked    = false;
+        let currentIdleSrc  = '';   // 当前 idle 视频路径，用于无缝循环
+        let inIdleMode   = true;    // 是否在播 idle 视频（vs pick 视频）
+        let seamlessPreloaded = false; // 防重复预载
+        let pickSession = 0;
+        let dialogueTimer = null;
+        let bgmFadeTimer = null;
+        let bgmFadeInterval = null;
+        let audioContext = null;
+        let voiceSource = null;
+        let voiceGainNode = null;
+
+        const videoA  = document.getElementById('videoA');
+        const videoB  = document.getElementById('videoB');
+        const track   = document.getElementById('characterTrack');
+        const prevBtn = document.getElementById('prevBtn');
+        const nextBtn = document.getElementById('nextBtn');
+        const pickBtn = document.getElementById('pickBtn');
+        const retryBtn = document.getElementById('retryBtn');
+        const playNowBtn = document.getElementById('playNowBtn');
+        const dialogueOverlay = document.getElementById('dialogueOverlay');
+        const dialogueText = document.getElementById('dialogueText');
+        const voiceAudio = document.getElementById('voiceAudio');
+        const bgmAudio = document.getElementById('bgmAudio');
+        const idleAudio = document.getElementById('idleAudio');
+        const downloadBadge = document.querySelector('.download-badge');
+        const cardEls = [];
+        const trackedEvents = new Set();
+
+        function getFront() {
+            return frontIsA ? videoA : videoB;
+        }
+
+        function getBack() {
+            return frontIsA ? videoB : videoA;
+        }
+
+        function resetVideoElement(videoEl) {
+            videoEl.pause();
+            videoEl.removeAttribute('src');
+            videoEl.load();
+            videoEl.currentTime = 0;
+        }
+
+        function trackPlayableEvent(eventName) {
+            if (trackedEvents.has(eventName)) return;
+            trackedEvents.add(eventName);
+            if (typeof window.ALPlayableAnalytics !== 'undefined' && window.ALPlayableAnalytics.trackEvent) {
+                window.ALPlayableAnalytics.trackEvent(eventName);
+            }
+        }
+
+        function openClickThrough(url) {
+            if (typeof window.mraid !== 'undefined' && window.mraid.open) {
+                const openWithMraid = () => window.mraid.open(url);
+                if (!window.mraid.getState || window.mraid.getState() !== 'loading') {
+                    openWithMraid();
+                } else if (window.mraid.addEventListener) {
+                    window.mraid.addEventListener('ready', openWithMraid);
+                }
+            } else {
+                window.open(url, '_blank');
+            }
+        }
+
+        function trackDisplayedOnce() {
+            trackPlayableEvent('DISPLAYED');
+        }
+
+        function attachChallengeProgress(videoEl) {
+            const progressEvents = [
+                { threshold: 0.25, event: 'CHALLENGE_PASS_25' },
+                { threshold: 0.50, event: 'CHALLENGE_PASS_50' },
+                { threshold: 0.75, event: 'CHALLENGE_PASS_75' }
+            ];
+            const onTimeUpdate = () => {
+                const duration = videoEl.duration;
+                if (!duration || !Number.isFinite(duration)) return;
+                const progress = videoEl.currentTime / duration;
+                progressEvents.forEach(item => {
+            if (progress >= item.threshold) trackPlayableEvent(item.event);
+                });
+                if (progress >= 0.75) videoEl.removeEventListener('timeupdate', onTimeUpdate);
+            };
+            videoEl.addEventListener('timeupdate', onTimeUpdate);
+            videoEl.addEventListener('ended', () => videoEl.removeEventListener('timeupdate', onTimeUpdate), { once: true });
+        }
+
+        function stopAllMediaForHiddenAd() {
+            voiceAudio.pause();
+            bgmAudio.pause();
+            idleAudio.pause();
+            videoA.pause();
+            videoB.pause();
+        }
+
+        function prepareVideoForInlinePlayback(videoEl, muted = true, volume = 1) {
+            videoEl.muted = muted;
+            videoEl.defaultMuted = muted;
+            videoEl.volume = volume;
+            videoEl.playsInline = true;
+            videoEl.setAttribute('playsinline', '');
+            videoEl.setAttribute('webkit-playsinline', '');
+            if (muted) videoEl.setAttribute('muted', '');
+            else videoEl.removeAttribute('muted');
+        }
+
+        function safePlay(videoEl) {
+            const playPromise = videoEl.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+                playPromise.catch(() => {
+                    const resume = () => videoEl.play().catch(() => {});
+                    window.addEventListener('pointerdown', resume, { once: true });
+                    window.addEventListener('touchstart', resume, { once: true, passive: true });
+                    window.addEventListener('click', resume, { once: true });
+                });
+            }
+        }
+
+        function safePlayAudio(audioEl) {
+            const playPromise = audioEl.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+                playPromise.catch(() => {
+                    const resume = () => {
+                        if (audioEl === idleAudio && (!inIdleMode || hasPicked)) return;
+                        audioEl.play().catch(() => {});
+                    };
+                    window.addEventListener('pointerdown', resume, { once: true });
+                    window.addEventListener('touchstart', resume, { once: true, passive: true });
+                    window.addEventListener('click', resume, { once: true });
+                });
+            }
+        }
+
+        function startIdleAudio(restart = false) {
+            if (!inIdleMode || hasPicked) return;
+            idleAudio.loop = true;
+            idleAudio.volume = 1;
+            if (restart) {
+                try { idleAudio.currentTime = 0; } catch (e) {}
+            }
+            safePlayAudio(idleAudio);
+        }
+
+        function stopIdleAudio(restart = false) {
+            idleAudio.pause();
+            if (restart) {
+                try { idleAudio.currentTime = 0; } catch (e) {}
+            }
+        }
+
+        function stopDialogueTimer() {
+            if (dialogueTimer) {
+                clearTimeout(dialogueTimer);
+                dialogueTimer = null;
+            }
+        }
+
+        function stopBgmFade() {
+            if (bgmFadeTimer) {
+                clearTimeout(bgmFadeTimer);
+                bgmFadeTimer = null;
+            }
+            if (bgmFadeInterval) {
+                clearInterval(bgmFadeInterval);
+                bgmFadeInterval = null;
+            }
+        }
+
+        function resetAudio() {
+            stopDialogueTimer();
+            stopBgmFade();
+            voiceAudio.pause();
+            voiceAudio.currentTime = 0;
+            voiceAudio.volume = 1;
+            if (voiceGainNode) voiceGainNode.gain.value = 1;
+            bgmAudio.pause();
+            bgmAudio.currentTime = 0;
+            bgmAudio.volume = 1;
+        }
+
+        function setVoiceGain(gain = 1) {
+            try {
+                if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                if (!voiceSource) {
+                    voiceSource = audioContext.createMediaElementSource(voiceAudio);
+                    voiceGainNode = audioContext.createGain();
+                    voiceSource.connect(voiceGainNode);
+                    voiceGainNode.connect(audioContext.destination);
+                }
+                voiceGainNode.gain.value = gain;
+                if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+            } catch (e) {
+                voiceAudio.volume = 1;
+            }
+        }
+
+        function scheduleBgmFade(videoEl, durationMs = 1500) {
+            stopBgmFade();
+            const baseVolume = bgmAudio.volume || 1;
+            const startFade = () => {
+                const total = videoEl.duration;
+                if (!total || !Number.isFinite(total)) return;
+                const delay = Math.max(0, (total - videoEl.currentTime) * 1000 - durationMs);
+                bgmFadeTimer = setTimeout(() => {
+                    const startedAt = performance.now();
+                    bgmFadeInterval = setInterval(() => {
+                        const progress = Math.min(1, (performance.now() - startedAt) / durationMs);
+                        bgmAudio.volume = Math.max(0, baseVolume * (1 - progress));
+                        if (progress >= 1) {
+                            clearInterval(bgmFadeInterval);
+                            bgmFadeInterval = null;
+                            bgmAudio.pause();
+                        }
+                    }, 50);
+                }, delay);
+            };
+            if (videoEl.duration && Number.isFinite(videoEl.duration)) {
+                startFade();
+            } else {
+                videoEl.addEventListener('loadedmetadata', startFade, { once: true });
+            }
+        }
+
+        // 建卡片（只一次）
+        characters.forEach((ch, idx) => {
+            const card = document.createElement('div');
+            card.className = 'character-card';
+            card.style.backgroundImage = `url('${ch.thumb}')`;
+            card.dataset.idx = idx;
+            card.innerHTML = `<div class="character-label">${ch.name}</div>`;
+
+            card.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (isAnimating) return;
+                const targetIdx = parseInt(card.dataset.idx);
+                if (targetIdx === currentIndex) return;
+                switchToCharacter(targetIdx);
+            });
+
+            // 触摸端：补一次移动端 tap 切换，防止部分 webview 不触发 click
+            card.addEventListener('touchend', (e) => {
+                e.stopPropagation();
+                if (isAnimating) return;
+                const targetIdx = parseInt(card.dataset.idx);
+                if (targetIdx === currentIndex) return;
+                switchToCharacter(targetIdx);
+            }, { passive: true });
+            track.appendChild(card);
+            cardEls.push(card);
+        });
+
+        function applyPositions(centerIdx) {
+            const total = characters.length;
+            const li = (centerIdx - 1 + total) % total;
+            const ri = (centerIdx + 1) % total;
+            cardEls.forEach(el => el.classList.remove('left', 'right', 'active'));
+            cardEls[li].classList.add('left');
+            cardEls[centerIdx].classList.add('active');
+            cardEls[ri].classList.add('right');
+        }
+
+        function crossfadeVideo(newSrc, onDone, noLoop, rate, muted = true, volume = 1) {
+            const back = getBack();
+            const front = getFront();
+            back.pause();
+            back.style.transition = '';
+            front.style.transition = '';
+            back.style.opacity = '';
+            back.style.zIndex = '';
+            front.style.opacity = '';
+            front.style.zIndex = '';
+            back.src = newSrc;
+            back.currentTime = 0;
+            if (noLoop) back.removeAttribute('loop');
+            else back.setAttribute('loop', '');
+            prepareVideoForInlinePlayback(back, muted, volume);
+            back.playbackRate = rate || 1;
+            back.load();
+            safePlay(back);
+            // 等后层渲染第一帧再叠化
+            const doSwap = () => {
+                back.classList.remove('back');
+                back.classList.add('front');
+                front.classList.remove('front');
+                front.classList.add('back');
+                front.pause();
+                front.currentTime = 0;
+                frontIsA = !frontIsA;
+                if (onDone) setTimeout(onDone, 250);
+                else setTimeout(() => { isAnimating = false; }, 250);
+            };
+            if (back.currentTime > 0) {
+                trackDisplayedOnce();
+                doSwap();
+            } else {
+                let waited = 0;
+                const check = () => {
+                    if (back.currentTime > 0 || waited > 1000) {
+                        trackDisplayedOnce();
+                        doSwap();
+                        return;
+                    }
+                    waited += 16;
+                    requestAnimationFrame(check);
+                };
+                requestAnimationFrame(check);
+            }
+        }
+
+        function switchByDirection(dir) {
+            const targetIdx = (currentIndex + dir + characters.length) % characters.length;
+            switchToCharacter(targetIdx);
+        }
+
+        function switchToCharacter(targetIdx) {
+            if (isAnimating || hasPicked || targetIdx === currentIndex) return;
+            isAnimating = true;
+            dialogueOverlay.classList.remove('visible');
+            resetAudio();
+            startIdleAudio(false);
+            seamlessPreloaded = false;
+            currentIndex = targetIdx;
+            applyPositions(currentIndex);
+            inIdleMode = true;
+            currentIdleSrc = characters[currentIndex].video;
+            crossfadeVideo(currentIdleSrc, () => { isAnimating = false; }, false, characters[currentIndex].rate);
+        }
+
+        prevBtn.addEventListener('click', () => switchByDirection(-1));
+        nextBtn.addEventListener('click', () => switchByDirection(1));
+
+        // 无缝循环
+        function handleSeamlessLoop() {
+            const front = getFront();
+            if (!inIdleMode || isAnimating || seamlessPreloaded) return;
+            if (front.duration && front.currentTime > front.duration - 0.3) {
+                seamlessPreloaded = true;
+                const back = getBack();
+                back.src = currentIdleSrc;
+                prepareVideoForInlinePlayback(back, true, 1);
+                back.playbackRate = characters[currentIndex].rate || 1;
+                back.currentTime = 0;
+                back.style.transition = 'none';
+                front.style.transition = 'none';
+                safePlay(back);
+                // 等待后层真正渲染一帧再瞬时切
+                const waitForFrame = () => {
+                    if (back.currentTime > 0 && back.readyState >= 2) {
+                        back.muted = true;
+                        back.volume = 1;
+                        back.style.opacity = '1';
+                        back.style.zIndex = '2';
+                        front.style.opacity = '0';
+                        front.style.zIndex = '1';
+                        frontIsA = !frontIsA;
+                        seamlessPreloaded = false;
+                        requestAnimationFrame(() => {
+                            back.style.transition = '';
+                            front.style.transition = '';
+                        });
+                    } else {
+                        requestAnimationFrame(waitForFrame);
+                    }
+                };
+                requestAnimationFrame(waitForFrame);
+            }
+        }
+        videoA.addEventListener('timeupdate', handleSeamlessLoop);
+        videoB.addEventListener('timeupdate', handleSeamlessLoop);
+
+        // 滑动支持（左右滑动切换）
+        let swipeStartX = 0;
+        document.addEventListener('touchstart', (e) => {
+            swipeStartX = e.touches[0].clientX;
+        }, { passive: true });
+        document.addEventListener('touchend', (e) => {
+            const dx = e.changedTouches[0].clientX - swipeStartX;
+            if (Math.abs(dx) > 50) {
+                switchByDirection(dx > 0 ? -1 : 1);
+            }
+        }, { passive: true });
+
+        // 双按钮与单按钮切换
+        function showDualButtons() {
+            pickBtn.style.display = 'none';
+            pickBtn.classList.remove('cta-single');
+            retryBtn.style.display = 'block';
+            playNowBtn.style.display = 'block';
+        }
+        function showSingleButton() {
+            retryBtn.style.display = 'none';
+            playNowBtn.style.display = 'none';
+            pickBtn.style.display = 'block';
+            pickBtn.classList.add('cta-single');
+            hasPicked = false;
+        }
+
+        // 播完后定格在最后一帧，不许切换
+        function onPickEnded() {
+            const front = getFront();
+            front.removeEventListener('ended', onPickEnded);
+            try {
+                if (front.duration && Number.isFinite(front.duration)) {
+                    front.currentTime = Math.max(0, front.duration - 0.04);
+                }
+            } catch (e) {}
+            front.pause();
+            stopBgmFade();
+            bgmAudio.pause();
+            bgmAudio.volume = 1;
+            dialogueOverlay.classList.remove('visible');
+            hasPicked = true;
+            isAnimating = false;
+            trackPlayableEvent('CHALLENGE_SOLVED');
+            trackPlayableEvent('ENDCARD_SHOWN');
+        }
+
+        // Pick 按钮
+        function doPick() {
+            if (isAnimating || hasPicked) return;
+            const ch = characters[currentIndex];
+            const session = ++pickSession;
+            trackPlayableEvent('CHALLENGE_STARTED');
+            isAnimating = true;
+            hasPicked = true;
+            showDualButtons();
+            inIdleMode = false;
+            seamlessPreloaded = false;
+            stopIdleAudio(true);
+            resetAudio();
+            if (ch.voice) {
+                setVoiceGain(ch.voiceGain || 1);
+                voiceAudio.src = ch.voice;
+                voiceAudio.currentTime = 0;
+                voiceAudio.volume = 0;
+                voiceAudio.muted = false;
+                voiceAudio.load();
+                // 必须在 PICK 点击这个用户手势里先启动音频；外部浏览器会拦截延迟后的首次 play。
+                voiceAudio.play().catch(() => {});
+            }
+
+            // 台词和配音：气泡出现时把已经启动的配音拉回开头并放出声音。
+            const dialogueDelay = ch.dialogueDelay ?? 700;
+            dialogueText.textContent = ch.line;
+            dialogueTimer = setTimeout(() => {
+                if (session !== pickSession) return;
+                dialogueOverlay.classList.add('visible');
+                if (ch.voice) {
+                    setVoiceGain(ch.voiceGain || 1);
+                    voiceAudio.currentTime = 0;
+                    voiceAudio.volume = 1;
+                    voiceAudio.muted = false;
+                    if (voiceAudio.paused) safePlayAudio(voiceAudio);
+                }
+            }, dialogueDelay);
+
+            if (ch.bgm) {
+                bgmAudio.src = ch.bgm;
+                bgmAudio.loop = !!ch.bgmLoop;
+                bgmAudio.currentTime = 0;
+                bgmAudio.volume = ch.bgmVolume ?? 1;
+                bgmAudio.play().catch(() => {});
+            }
+
+            const pickMuted = !ch.useVideoAudio;
+            const pickVolume = ch.useVideoAudio ? (ch.videoAudioVolume ?? 1) : 1;
+            crossfadeVideo(ch.pickVideo, () => {
+                const front = getFront();
+                attachChallengeProgress(front);
+                if (ch.bgm && !ch.bgmLoop) scheduleBgmFade(front);
+                front.addEventListener('ended', onPickEnded, { once: true });
+                isAnimating = false;
+            }, true, undefined, pickMuted, pickVolume);
+        }
+
+        // Try Again - 叠化回 idle，恢复浏览
+        function doRetry() {
+            if (isAnimating) return;
+            isAnimating = true;
+            hasPicked = false;
+            dialogueOverlay.classList.remove('visible');
+            resetAudio();
+            inIdleMode = true;
+            currentIdleSrc = characters[currentIndex].video;
+            seamlessPreloaded = false;
+            pickSession++;
+            showSingleButton();
+            crossfadeVideo(currentIdleSrc, () => {
+                isAnimating = false;
+                startIdleAudio(true);
+            }, false, characters[currentIndex].rate);
+        }
+
+        // Play Now - 跳到商店
+        const APPSTORE_URL   = 'https://apps.apple.com/us/app/echocalypse-scarlet-covenant/id6446244975';
+        const GOOGLEPLAY_URL = 'https://play.google.com/store/apps/details?id=com.yoozoo.jgame.us';
+        function doPlayNow() {
+            const isAndroid = /android/.test(navigator.userAgent.toLowerCase());
+            const clickUrl = isAndroid ? GOOGLEPLAY_URL : APPSTORE_URL;
+            trackPlayableEvent('CTA_CLICKED');
+            openClickThrough(clickUrl);
+        }
+
+        downloadBadge.addEventListener('click', doPlayNow);
+        downloadBadge.addEventListener('touchend', (e) => { e.preventDefault(); doPlayNow(); });
+
+        pickBtn.addEventListener('click', doPick);
+        pickBtn.addEventListener('touchend', (e) => { e.preventDefault(); doPick(); });
+        retryBtn.addEventListener('click', doRetry);
+        retryBtn.addEventListener('touchend', (e) => { e.preventDefault(); doRetry(); });
+        playNowBtn.addEventListener('click', doPlayNow);
+        playNowBtn.addEventListener('touchend', (e) => { e.preventDefault(); doPlayNow(); });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft')  switchByDirection(-1);
+            if (e.key === 'ArrowRight') switchByDirection(1);
+        });
+
+        // 初始化
+        currentIdleSrc = characters[0].video;
+        inIdleMode = true;
+        applyPositions(0);
+
+        // 预加载所有 idle + pick 视频
+        const preloadPool = [];
+        characters.forEach(ch => {
+            [ch.video, ch.pickVideo].forEach(src => {
+                const v = document.createElement('video');
+                v.preload = 'auto';
+                prepareVideoForInlinePlayback(v, true, 1);
+                v.src = src;
+                v.load();
+                preloadPool.push(v);
+            });
+        });
+
+        videoA.src = currentIdleSrc;
+        videoA.setAttribute('loop', '');
+        prepareVideoForInlinePlayback(videoA, true, 1);
+        prepareVideoForInlinePlayback(videoB, true, 1);
+        videoA.playbackRate = characters[0].rate || 1;
+        videoA.load();
+        safePlay(videoA);
+        startIdleAudio(true);
+        trackDisplayedOnce();
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) stopAllMediaForHiddenAd();
+        });
+    </script>
+</body>
+</html>
