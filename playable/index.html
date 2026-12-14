@@ -58,7 +58,7 @@
         }
         /* 三个角色的 idle 视频常驻，切换只改可见性，不重新 load */
         .video-container video.active { opacity: 1; z-index: 2; }
-        .video-container video.pick-video { z-index: 3; }
+        .video-container video.pick-video { z-index: 3; transition: none; }
         .video-container video.pick-video.active { opacity: 1; }
 
         /* 右上角下载徽章 */
@@ -384,9 +384,9 @@
 
     <script>
         const characters = [
-            { id: 1, name: 'Eton',   video: './assets/video-1.mp4', pickVideo: './assets/pick-1.mp4', thumb: './assets/thumb-1.jpg', line: 'Wanna play the chain game with me?', voice: './assets/eton-pick-voice.mp3?v=1', bgm: './assets/eton-pick-bgm.mp3?v=1', bgmLoop: false, bgmVolume: 0.45, voiceGain: 1, rate: 1.3 },
-            { id: 2, name: 'Alice',  video: './assets/video-2.mp4', pickVideo: './assets/pick-2.mp4', thumb: './assets/thumb-2.jpg', line: 'Can you tie it for me?', voice: './assets/alice-pick-voice.mp3?v=1', bgm: './assets/alice-pick-bgm.mp3?v=1', bgmLoop: false, bgmVolume: 0.35, voiceGain: 3.0, dialogueDelay: 1300 },
-            { id: 3, name: 'Mirage', video: './assets/video-3.mp4', pickVideo: './assets/pick-3.mp4?v=3', thumb: './assets/thumb-3.jpg', line: 'Will you take me in?', voice: './assets/voice-3.mp3', useVideoAudio: true, videoAudioVolume: 0.35, voiceGain: 0.85 }
+            { id: 1, name: 'Eton',   video: './assets/video-1.mp4', pickVideo: './assets/pick-1.mp4', pickPoster: './assets/poster-pick-1.jpg', thumb: './assets/thumb-1.jpg', line: 'Wanna play the chain game with me?', voice: './assets/eton-pick-voice.mp3?v=1', bgm: './assets/eton-pick-bgm.mp3?v=1', bgmLoop: false, bgmVolume: 0.45, voiceGain: 1, rate: 1.3 },
+            { id: 2, name: 'Alice',  video: './assets/video-2.mp4', pickVideo: './assets/pick-2.mp4', pickPoster: './assets/poster-pick-2.jpg', thumb: './assets/thumb-2.jpg', line: 'Can you tie it for me?', voice: './assets/alice-pick-voice.mp3?v=1', bgm: './assets/alice-pick-bgm.mp3?v=1', bgmLoop: false, bgmVolume: 0.35, voiceGain: 3.0, dialogueDelay: 1300 },
+            { id: 3, name: 'Mirage', video: './assets/video-3.mp4', pickVideo: './assets/pick-3.mp4?v=4', pickPoster: './assets/poster-pick-3.jpg', thumb: './assets/thumb-3.jpg', line: 'Will you take me in?', voice: './assets/voice-3.mp3', useVideoAudio: true, videoAudioVolume: 0.35, voiceGain: 0.85 }
         ];
 
         let currentIndex = 0;   // UI 选中的角色（立即响应）
@@ -693,6 +693,42 @@
             trackDisplayedOnce();
         }
 
+        // idle 阶段静默预缓冲「当前角色」的 pick 视频：只 load，绝不 play()。
+        // 吸取教训：无数据时 play() 会挂起并连带挂起资源加载。
+        // 插入 DOM 的 preload=auto 元素可自然缓冲到 readyState=4。
+        let pickPreloadTimer = null;
+        function schedulePickPreload(delay) {
+            if (mode !== 'idle') return;
+            clearTimeout(pickPreloadTimer);
+            pickPreloadTimer = setTimeout(() => {
+                if (mode !== 'idle') return;
+                const ch = characters[currentIndex];
+                const wanted = ch.pickVideo;
+                if (pickVideo.getAttribute('src') === wanted) return;  // 已是目标，别打断已有缓冲
+                safePause(pickVideo);
+                pickVideo.classList.remove('active');
+                // 预缓冲必须静音：Chrome 对「未静音且未播放」的 video 会限制/挂起加载，
+                // 实测非静音时 readyState 卡 0 长达 10s+，静音后与角色视频一样秒到 4。
+                // 真正播放时的静音状态由 doPick 的 prepareVideoForInlinePlayback 按角色重设。
+                pickVideo.muted = true;
+                pickVideo.defaultMuted = true;
+                pickVideo.setAttribute('muted', '');
+                pickVideo.volume = 1;
+                pickVideo.setAttribute('poster', ch.pickPoster);
+                pickVideo.src = wanted;
+                pickVideo.load();
+                // 音频很小（20–220KB），一并预加载，保证发令枪响时声音立刻跟得上
+                if (ch.voice && voiceAudio.getAttribute('src') !== ch.voice) {
+                    voiceAudio.src = ch.voice;
+                    voiceAudio.load();
+                }
+                if (ch.bgm && bgmAudio.getAttribute('src') !== ch.bgm) {
+                    bgmAudio.src = ch.bgm;
+                    bgmAudio.load();
+                }
+            }, delay === undefined ? 700 : delay);
+        }
+
         function switchByDirection(dir) {
             const targetIdx = (currentIndex + dir + characters.length) % characters.length;
             switchToCharacter(targetIdx);
@@ -707,6 +743,7 @@
             resetAudio();
             startIdleAudio(false);
             reconcile();
+            schedulePickPreload();
         }
 
         prevBtn.addEventListener('click', () => switchByDirection(-1));
@@ -763,60 +800,101 @@
             trackPlayableEvent('CHALLENGE_STARTED');
             mode = 'pick';
             hasPicked = true;
+            clearTimeout(pickPreloadTimer);
             showDualButtons();
             stopIdleAudio(true);
             resetAudio();
-            if (ch.voice) {
-                setVoiceGain(ch.voiceGain || 1);
-                voiceAudio.src = ch.voice;
-                voiceAudio.currentTime = 0;
-                voiceAudio.volume = 0;
-                voiceAudio.muted = false;
-                voiceAudio.load();
-                voiceAudio.play().catch(() => {});
-            }
 
-            const dialogueDelay = ch.dialogueDelay ?? 700;
-            dialogueText.textContent = ch.line;
-            dialogueTimer = setTimeout(() => {
-                if (session !== pickSession) return;
-                dialogueOverlay.classList.add('visible');
-                if (ch.voice) {
-                    setVoiceGain(ch.voiceGain || 1);
-                    voiceAudio.currentTime = 0;
-                    voiceAudio.volume = 1;
-                    voiceAudio.muted = false;
-                    if (voiceAudio.paused) safePlayAudio(voiceAudio);
-                }
-            }, dialogueDelay);
-
-            if (ch.bgm) {
-                bgmAudio.src = ch.bgm;
-                bgmAudio.loop = !!ch.bgmLoop;
-                bgmAudio.currentTime = 0;
-                bgmAudio.volume = ch.bgmVolume ?? 1;
-                bgmAudio.play().catch(() => {});
-            }
-
+            // ---- 1) 画面立即响应：切到 pick 层并显示该角色 pick 的静态首帧 ----
+            // pick 层无淡入，点击瞬间画面就更新；绝不停留在旧角色、绝不黑屏。
             const pickMuted = !ch.useVideoAudio;
             const pickVolume = ch.useVideoAudio ? (ch.videoAudioVolume ?? 1) : 1;
             prepareVideoForInlinePlayback(pickVideo, pickMuted, pickVolume);
             pickVideo.removeAttribute('loop');
-            pickVideo.src = ch.pickVideo;
-            try { pickVideo.currentTime = 0; } catch (e) {}
-            pickVideo.load();
-            safePlay(pickVideo);
+            pickVideo.setAttribute('poster', ch.pickPoster);
+            roleEls.forEach(v => { v.classList.remove('active'); safePause(v); });
+            pickVideo.classList.add('active');
 
-            // pick 视频没就绪前保持角色画面，不黑屏
-            const reveal = () => {
-                if (mode !== 'pick') return;
-                roleEls.forEach(v => { v.classList.remove('active'); safePause(v); });
-                pickVideo.classList.add('active');
+            // ---- 2) 只准备资源，不播放任何声音、不推进视频时间轴 ----
+            if (pickVideo.getAttribute('src') !== ch.pickVideo) {
+                pickVideo.src = ch.pickVideo;
+                pickVideo.load();          // 仅缓冲；绝不提前 play()，避免时间轴空转
+            }
+            if (ch.voice) {
+                setVoiceGain(ch.voiceGain || 1);
+                if (voiceAudio.getAttribute('src') !== ch.voice) {
+                    voiceAudio.src = ch.voice;
+                    voiceAudio.load();
+                }
+                voiceAudio.currentTime = 0;
+                voiceAudio.volume = 0;
+                voiceAudio.muted = false;
+            }
+            if (ch.bgm) {
+                if (bgmAudio.getAttribute('src') !== ch.bgm) {
+                    bgmAudio.src = ch.bgm;
+                    bgmAudio.load();
+                }
+                bgmAudio.loop = !!ch.bgmLoop;
+                bgmAudio.currentTime = 0;
+                bgmAudio.volume = ch.bgmVolume ?? 1;
+            }
+            dialogueText.textContent = ch.line;
+
+            // ---- 3) 单一发令枪：视频首帧真正就绪时，画面与声音从同一 t=0 起跑 ----
+            let launched = false;
+            const launch = () => {
+                if (launched || mode !== 'pick' || session !== pickSession) return;
+                launched = true;
+                // 只在真的偏离起点时 seek，避免无谓 seek 把 readyState 从 4 打回 1
+                try { if (pickVideo.currentTime > 0.05) pickVideo.currentTime = 0; } catch (e) {}
+                safePlay(pickVideo);
+                if (ch.bgm) {
+                    try { bgmAudio.currentTime = 0; } catch (e) {}
+                    bgmAudio.play().catch(() => {});
+                    if (!ch.bgmLoop) scheduleBgmFade(pickVideo);
+                }
+                const dialogueDelay = ch.dialogueDelay ?? 700;
+                dialogueTimer = setTimeout(() => {
+                    if (session !== pickSession || mode !== 'pick') return;
+                    dialogueOverlay.classList.add('visible');
+                    if (ch.voice) {
+                        setVoiceGain(ch.voiceGain || 1);
+                        voiceAudio.currentTime = 0;
+                        voiceAudio.volume = 1;
+                        voiceAudio.muted = false;
+                        if (voiceAudio.paused) safePlayAudio(voiceAudio);
+                    }
+                }, dialogueDelay);
                 attachChallengeProgress(pickVideo);
-                if (ch.bgm && !ch.bgmLoop) scheduleBgmFade(pickVideo);
             };
-            if (pickVideo.readyState >= 2) reveal();
-            else pickVideo.addEventListener('loadeddata', reveal, { once: true });
+
+            // 用事件 + setTimeout 轮询驱动，不用 requestAnimationFrame（后台会被冻结）
+            if (pickVideo.readyState >= 2) {
+                launch();
+            } else {
+                const onReady = () => launch();
+                pickVideo.addEventListener('loadeddata', onReady, { once: true });
+                pickVideo.addEventListener('canplay', onReady, { once: true });
+                pickVideo.addEventListener('playing', onReady, { once: true });
+                const t0 = Date.now();
+                const poll = () => {
+                    if (launched || session !== pickSession || mode !== 'pick') return;
+                    if (pickVideo.readyState >= 2) { launch(); return; }
+                    const waited = Date.now() - t0;
+                    if (waited > 6000) {
+                        // 极端慢网/加载失败：静态首帧已显示（画面已更新），此时才允许起跑。
+                        // 绝不出现「停在旧角色画面却已经出声」。
+                        launch();
+                        return;
+                    }
+                    if (waited > 2200 && pickVideo.networkState === 1) {
+                        try { pickVideo.load(); } catch (e) {}
+                    }
+                    setTimeout(poll, 60);
+                };
+                setTimeout(poll, 60);
+            }
             pickVideo.addEventListener('ended', onPickEnded, { once: true });
         }
 
@@ -842,6 +920,7 @@
             shownIndex = currentIndex;
             desiredIndex = currentIndex;
             startIdleAudio(true);
+            schedulePickPreload();
         }
 
         // Play Now - 跳到商店
@@ -891,6 +970,7 @@
         first.addEventListener('playing', onFirstFrame, { once: true });
         setTimeout(onFirstFrame, 3000);
         trackDisplayedOnce();
+        schedulePickPreload(2200);   // 首屏三个角色视频优先，之后再预缓冲当前角色 pick
 
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) stopAllMediaForHiddenAd();
