@@ -1059,6 +1059,7 @@
         videoA.addEventListener('loadeddata', onFirstFrame, { once: true });
         videoA.addEventListener('playing', onFirstFrame, { once: true });
         setTimeout(onFirstFrame, 3000); // 兜底：极端慢速下也不至于完全没声音
+        setTimeout(schedulePreload, 1500); // 兜底：首帧慢时也不推迟热视频池的建立
         trackDisplayedOnce();
 
         document.addEventListener('visibilitychange', () => {
