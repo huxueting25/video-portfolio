@@ -343,7 +343,7 @@
     <div class="playable-container">
         <!-- 双视频叠化 -->
         <div class="video-container">
-            <video id="videoA" class="front" autoplay muted loop playsinline webkit-playsinline></video>
+            <video id="videoA" class="front" autoplay muted loop playsinline webkit-playsinline preload="auto" poster="./assets/poster-1.jpg"></video>
             <video id="videoB" class="back"  autoplay muted loop playsinline webkit-playsinline></video>
         </div>
 
@@ -913,18 +913,29 @@
         inIdleMode = true;
         applyPositions(0);
 
-        // 预加载所有 idle + pick 视频
+        // 首屏优先：不在开始时并发预加载 6 个视频（约 60MB），避免抢占首屏带宽
         const preloadPool = [];
-        characters.forEach(ch => {
-            [ch.video, ch.pickVideo].forEach(src => {
+        let preloadScheduled = false;
+        function schedulePreload() {
+            if (preloadScheduled) return;
+            preloadScheduled = true;
+            const list = [];
+            characters.forEach(ch => list.push(ch.video, ch.pickVideo));
+            const rest = list.filter(src => src !== currentIdleSrc);
+            let i = 0;
+            // 首帧稳定后，每隔 2s 串行启动一个预热，最多两个视频同时在传
+            const next = () => {
+                if (i >= rest.length) return;
                 const v = document.createElement('video');
                 v.preload = 'auto';
                 prepareVideoForInlinePlayback(v, true, 1);
-                v.src = src;
+                v.src = rest[i++];
                 v.load();
                 preloadPool.push(v);
-            });
-        });
+                setTimeout(next, 2000);
+            };
+            setTimeout(next, 1200);
+        }
 
         videoA.src = currentIdleSrc;
         videoA.setAttribute('loop', '');
@@ -933,7 +944,18 @@
         videoA.playbackRate = characters[0].rate || 1;
         videoA.load();
         safePlay(videoA);
-        startIdleAudio(true);
+
+        // 画面先就绪再放声音，消除声画不同步；同时启动低优先级预热
+        let firstFrameDone = false;
+        const onFirstFrame = () => {
+            if (firstFrameDone) return;
+            firstFrameDone = true;
+            startIdleAudio(true);
+            schedulePreload();
+        };
+        videoA.addEventListener('loadeddata', onFirstFrame, { once: true });
+        videoA.addEventListener('playing', onFirstFrame, { once: true });
+        setTimeout(onFirstFrame, 3000); // 兜底：极端慢速下也不至于完全没声音
         trackDisplayedOnce();
 
         document.addEventListener('visibilitychange', () => {
