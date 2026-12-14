@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>胡雪婷 · 平面作品集</title>
+<style>
+  :root{ --bg:#eef0f3; --ink:#1f2329; --muted:#8a9099; --line:#e3e6ea; --accent:#c9557a; }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;}
+  #app{display:flex;flex-direction:column;height:100%;}
+  header{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px;background:#fff;border-bottom:1px solid var(--line);}
+  .brand{font-size:15px;font-weight:600;letter-spacing:.06em;white-space:nowrap;}
+  .brand small{display:block;font-size:10px;font-weight:400;letter-spacing:.18em;color:var(--muted);margin-top:3px;}
+  .back{font-size:13px;color:var(--ink);text-decoration:none;white-space:nowrap;padding:6px 0;}
+  .back:hover{color:var(--accent);}
+  .counter{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;}
+  .counter b{color:var(--ink);font-size:15px;font-weight:600;}
+  main{flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:18px;min-height:0;}
+  .stage{position:relative;max-width:100%;max-height:100%;display:flex;align-items:center;justify-content:center;}
+  #page{display:block;max-width:100%;max-height:100%;object-fit:contain;background:#fff;box-shadow:0 10px 40px rgba(20,28,40,.14);border-radius:2px;cursor:pointer;user-select:none;-webkit-user-drag:none;}
+  #page.loading{opacity:.35;}
+  .hint{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:12px;color:var(--muted);pointer-events:none;display:none;}
+  footer{flex:0 0 auto;background:#fff;border-top:1px solid var(--line);padding:10px 22px 14px;}
+  .bar{height:2px;background:var(--line);border-radius:2px;overflow:hidden;margin-bottom:12px;}
+  #fill{height:100%;width:0;background:var(--accent);transition:width .25s ease;}
+  .row{display:flex;align-items:center;justify-content:center;gap:14px;}
+  button{font:inherit;font-size:13px;padding:8px 20px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;cursor:pointer;}
+  button:hover:not(:disabled){border-color:var(--accent);color:var(--accent);}
+  button:disabled{opacity:.35;cursor:default;}
+  .tip{font-size:11px;color:var(--muted);margin-left:8px;}
+  #gate{display:none;height:100%;align-items:center;justify-content:center;padding:24px;text-align:center;}
+  .card{background:#fff;border-radius:14px;padding:44px 36px;max-width:420px;box-shadow:0 8px 30px rgba(20,28,40,.08);}
+  .card h1{font-size:17px;margin:0 0 12px;}
+  .card p{font-size:13px;color:var(--muted);line-height:1.8;margin:0;}
+  @media (max-width:640px){
+    header{padding:10px 14px;} .brand{font-size:13px;} .brand small{font-size:9px;}
+    main{padding:8px;} footer{padding:8px 14px 12px;} .tip{display:none;}
+    button{padding:8px 16px;}
+  }
+</style>
+</head>
+<body>
+
+<div id="gate">
+  <div class="card">
+    <h1>访问需要有效的分享链接</h1>
+    <p>请使用简历或分享者提供的完整链接打开本作品集。</p>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <a class="back" id="back" href="#">← 返回视频作品集</a>
+    <div class="brand">胡雪婷 · 平面作品集<small>HUXUETING / VISUAL PORTFOLIO</small></div>
+    <div class="counter"><b id="cur">01</b> / 69</div>
+  </header>
+  <main>
+    <div class="stage">
+      <img id="page" alt="平面作品集页面" draggable="false">
+      <div class="hint" id="hint">加载中…</div>
+    </div>
+  </main>
+  <footer>
+    <div class="bar"><div id="fill"></div></div>
+    <div class="row">
+      <button id="prev">← 上一页</button>
+      <button id="next">下一页 →</button>
+      <span class="tip">← → 方向键 / 左右滑动 / 点击图片左右侧翻页</span>
+    </div>
+  </footer>
+</div>
+
+<script>
+(function(){
+  var TOKEN = 'f2ed6d2a9d760bd0dea0a45c';
+  var HOME  = 'https://huxueting25.github.io/video-portfolio/?p=' + TOKEN;
+  var TOTAL = 69;
+  var p = new URLSearchParams(location.search).get('p');
+  if (p !== TOKEN) { document.getElementById('gate').style.display = 'flex'; return; }
+
+  document.getElementById('app').hidden = false;
+  document.getElementById('back').href = HOME;
+
+  var img   = document.getElementById('page');
+  var cur   = document.getElementById('cur');
+  var fill  = document.getElementById('fill');
+  var hint  = document.getElementById('hint');
+  var prevB = document.getElementById('prev');
+  var nextB = document.getElementById('next');
+  var i = 0, cached = {};
+
+  function file(n){ return 'pages/p' + (n < 10 ? '0' : '') + n + '.webp'; }
+  function pad(n){ return (n < 10 ? '0' : '') + n; }
+  function warm(n){
+    if (n < 1 || n > TOTAL || cached[n]) return;
+    cached[n] = true;
+    var im = new Image(); im.src = file(n);
+  }
+  function show(n){
+    if (n < 1 || n > TOTAL) return;
+    i = n;
+    for (var k = -2; k <= 2; k++) warm(n + k);
+    img.classList.add('loading');
+    hint.style.display = 'block';
+    img.onload = function(){ img.classList.remove('loading'); hint.style.display = 'none'; };
+    img.onerror = function(){ hint.textContent = '这一页加载失败，请检查网络'; };
+    img.src = file(n);
+    cur.textContent = pad(n);
+    fill.style.width = (n / TOTAL * 100) + '%';
+    prevB.disabled = (n === 1);
+    nextB.disabled = (n === TOTAL);
+  }
+  function go(d){ show(i + d); }
+
+  prevB.onclick = function(){ go(-1); };
+  nextB.onclick = function(){ go(1); };
+  img.onclick = function(e){
+    var r = img.getBoundingClientRect();
+    go((e.clientX - r.left) < r.width / 2 ? -1 : 1);
+  };
+  document.onkeydown = function(e){
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); go(1); }
+    if (e.key === 'ArrowLeft'  || e.key === 'PageUp')  { e.preventDefault(); go(-1); }
+    if (e.key === 'Home') show(1);
+    if (e.key === 'End')  show(TOTAL);
+  };
+  var sx = 0, sy = 0;
+  document.addEventListener('touchstart', function(e){ sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, {passive:true});
+  document.addEventListener('touchend', function(e){
+    var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) go(dx < 0 ? 1 : -1);
+  }, {passive:true});
+
+  show(1);
+})();
+</script>
+</body>
+</html>
