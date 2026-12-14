@@ -75,11 +75,12 @@
 
 <script>
 (function(){
-  var TOKEN = 'f2ed6d2a9d760bd0dea0a45c';
-  var HOME  = 'https://huxueting25.github.io/video-portfolio/?p=' + TOKEN;
+  var TOKEN = 'hxt';
+  var FULL_TOKEN = 'f2ed6d2a9d760bd0dea0a45c';
+  var HOME  = 'https://huxueting25.github.io/video-portfolio/?p=' + FULL_TOKEN;
   var TOTAL = 69;
   var p = new URLSearchParams(location.search).get('p');
-  if (p !== TOKEN) { document.getElementById('gate').style.display = 'flex'; return; }
+  if (p !== TOKEN && p !== FULL_TOKEN) { document.getElementById('gate').style.display = 'flex'; return; }
 
   document.getElementById('app').hidden = false;
   document.getElementById('back').href = HOME;
