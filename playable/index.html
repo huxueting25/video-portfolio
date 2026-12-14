@@ -345,8 +345,8 @@
         <!-- 三个角色各占一个常驻视频；pick 视频单独一层 -->
         <div class="video-container">
             <video class="role-video active" data-role="0" src="./assets/video-1.mp4" autoplay muted loop playsinline webkit-playsinline preload="auto" fetchpriority="high" poster="./assets/poster-1.jpg"></video>
-            <video class="role-video" data-role="1" src="./assets/video-2.mp4" muted loop playsinline webkit-playsinline preload="auto"></video>
-            <video class="role-video" data-role="2" src="./assets/video-3.mp4" muted loop playsinline webkit-playsinline preload="auto"></video>
+            <video class="role-video" data-role="1" src="./assets/video-2.mp4" muted loop playsinline webkit-playsinline preload="auto" poster="./assets/poster-2.jpg"></video>
+            <video class="role-video" data-role="2" src="./assets/video-3.mp4" muted loop playsinline webkit-playsinline preload="auto" poster="./assets/poster-3.jpg"></video>
             <video class="pick-video" id="pickVideo" playsinline webkit-playsinline preload="auto"></video>
         </div>
 
@@ -645,12 +645,29 @@
             if (mode !== 'idle') return;
             if (desiredIndex === shownIndex) return;
             const want = roleEls[desiredIndex];
-            if (want.readyState < 2) {
-                if (!want.__readyBound) {
-                    want.__readyBound = true;
+            const old = roleEls[shownIndex];
+
+            // 立即切换可见性：目标视频有 poster 首帧图，网络再慢也不会黑屏。
+            // 已就绪就直接播；未就绪则先显示 poster，等首帧到了再无缝接上播放。
+            want.classList.add('active');
+            if (old) {
+                old.classList.remove('active');
+                safePause(old);
+            }
+            shownIndex = desiredIndex;
+            prepareVideoForInlinePlayback(want, true, 1);
+            want.playbackRate = characters[desiredIndex].rate || 1;
+            try { if (want.readyState >= 2 && want.currentTime > 0.05) want.currentTime = 0; } catch (e) {}
+
+            if (want.readyState >= 2) {
+                safePlay(want);
+            } else {
+                // 不调用 play()，避免无数据时 play() 挂起并连带挂起资源加载
+                if (!want.__startBound) {
+                    want.__startBound = true;
                     want.addEventListener('loadeddata', () => {
-                        want.__readyBound = false;
-                        if (mode === 'idle') reconcile();
+                        want.__startBound = false;
+                        if (mode === 'idle' && roleEls[shownIndex] === want) safePlay(want);
                     }, { once: true });
                 }
                 if (!want.__waiting) {
@@ -660,7 +677,7 @@
                         if (!want.__waiting) return;
                         if (want.readyState >= 2) {
                             want.__waiting = false;
-                            if (mode === 'idle') reconcile();
+                            if (mode === 'idle' && roleEls[shownIndex] === want) safePlay(want);
                             return;
                         }
                         waited += 60;
@@ -672,19 +689,7 @@
                     };
                     setTimeout(poll, 60);
                 }
-                return;
             }
-            const old = roleEls[shownIndex];
-            try { if (want.currentTime > 0.05) want.currentTime = 0; } catch (e) {}
-            prepareVideoForInlinePlayback(want, true, 1);
-            want.playbackRate = characters[desiredIndex].rate || 1;
-            safePlay(want);
-            want.classList.add('active');
-            if (old) {
-                old.classList.remove('active');
-                safePause(old);
-            }
-            shownIndex = desiredIndex;
             trackDisplayedOnce();
         }
 
