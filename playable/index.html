@@ -51,19 +51,15 @@
             top: 0; left: 0;
             width: 100%; height: 100%;
             object-fit: cover;
+            opacity: 0;
+            z-index: 1;
+            pointer-events: none;
             transition: opacity 0.25s ease;
         }
-
-        .video-container video.front {
-            opacity: 1; z-index: 2;
-        }
-        .video-container video.back {
-            opacity: 0; z-index: 1;
-        }
-        /* 常驻预热层：保持解码器就绪，切换时直接提升为 front/back */
-        .video-container video.warm {
-            opacity: 0; z-index: 0; pointer-events: none;
-        }
+        /* 三个角色的 idle 视频常驻，切换只改可见性，不重新 load */
+        .video-container video.active { opacity: 1; z-index: 2; }
+        .video-container video.pick-video { z-index: 3; }
+        .video-container video.pick-video.active { opacity: 1; }
 
         /* 右上角下载徽章 */
         .download-badge {
@@ -346,10 +342,12 @@
     })();
     </script>
     <div class="playable-container">
-        <!-- 双视频叠化 -->
+        <!-- 三个角色各占一个常驻视频；pick 视频单独一层 -->
         <div class="video-container">
-            <video id="videoA" class="front" autoplay muted loop playsinline webkit-playsinline preload="auto" fetchpriority="high" poster="./assets/poster-1.jpg"></video>
-            <video id="videoB" class="back"  autoplay muted loop playsinline webkit-playsinline></video>
+            <video class="role-video active" data-role="0" src="./assets/video-1.mp4" autoplay muted loop playsinline webkit-playsinline preload="auto" fetchpriority="high" poster="./assets/poster-1.jpg"></video>
+            <video class="role-video" data-role="1" src="./assets/video-2.mp4" muted loop playsinline webkit-playsinline preload="auto"></video>
+            <video class="role-video" data-role="2" src="./assets/video-3.mp4" muted loop playsinline webkit-playsinline preload="auto"></video>
+            <video class="pick-video" id="pickVideo" playsinline webkit-playsinline preload="auto"></video>
         </div>
 
         <!-- 右上角下载徽章 -->
@@ -391,13 +389,11 @@
             { id: 3, name: 'Mirage', video: './assets/video-3.mp4', pickVideo: './assets/pick-3.mp4?v=3', thumb: './assets/thumb-3.jpg', line: 'Will you take me in?', voice: './assets/voice-3.mp3', useVideoAudio: true, videoAudioVolume: 0.35, voiceGain: 0.85 }
         ];
 
-        let currentIndex = 0;
-        let isAnimating  = false;
-        let frontIsA     = true;
-        let hasPicked    = false;
-        let currentIdleSrc  = '';   // 当前 idle 视频路径，用于无缝循环
-        let inIdleMode   = true;    // 是否在播 idle 视频（vs pick 视频）
-        let seamlessPreloaded = false; // 防重复预载
+        let currentIndex = 0;   // UI 选中的角色（立即响应）
+        let shownIndex   = 0;   // 当前真正显示画面的角色
+        let desiredIndex = 0;   // 目标角色
+        let mode = 'idle';      // 'idle' | 'pick' | 'endcard'
+        let hasPicked = false;
         let pickSession = 0;
         let dialogueTimer = null;
         let bgmFadeTimer = null;
@@ -406,8 +402,9 @@
         let voiceSource = null;
         let voiceGainNode = null;
 
-        let videoA  = document.getElementById('videoA');
-        let videoB  = document.getElementById('videoB');
+        const roleEls = Array.from(document.querySelectorAll('.role-video'));
+        const pickVideo = document.getElementById('pickVideo');
+        const allVideos = roleEls.concat([pickVideo]);
         const track   = document.getElementById('characterTrack');
         const prevBtn = document.getElementById('prevBtn');
         const nextBtn = document.getElementById('nextBtn');
@@ -422,55 +419,6 @@
         const downloadBadge = document.querySelector('.download-badge');
         const cardEls = [];
         const trackedEvents = new Set();
-
-        function getFront() {
-            return frontIsA ? videoA : videoB;
-        }
-
-        function getBack() {
-            return frontIsA ? videoB : videoA;
-        }
-
-        // 常驻热视频池：src -> 已解码首帧的 video 元素
-        const warmPool = new Map();
-        const videoContainer = document.querySelector('.video-container');
-        function makeWarmEl(src, full = true) {
-            const v = document.createElement('video');
-            v.className = 'warm';
-            v.preload = full ? 'auto' : 'metadata';
-            v.setAttribute('playsinline', '');
-            v.setAttribute('webkit-playsinline', '');
-            v.setAttribute('muted', '');
-            v.muted = true;
-            v.defaultMuted = true;
-            v.playsInline = true;
-            v.setAttribute('loop', '');
-            v.src = src;
-            videoContainer.appendChild(v);
-            v.load();
-            // 触发一次解码，确保首帧已就绪（HAVE_CURRENT_DATA 以上）；pick 视频只拉头部
-            if (full) {
-                let warmed = false;
-                const warmUp = () => {
-                    if (warmed) return;
-                    warmed = true;
-                    const pr = v.play();
-                    if (pr && typeof pr.then === 'function') {
-                        pr.then(() => { try { v.pause(); } catch (e) {} }).catch(() => {});
-                    }
-                };
-                v.addEventListener('loadeddata', warmUp, { once: true });
-                setTimeout(warmUp, 2000);
-            }
-            return v;
-        }
-
-        function resetVideoElement(videoEl) {
-            videoEl.pause();
-            videoEl.removeAttribute('src');
-            videoEl.load();
-            videoEl.currentTime = 0;
-        }
 
         function trackPlayableEvent(eventName) {
             if (trackedEvents.has(eventName)) return;
@@ -508,7 +456,7 @@
                 if (!duration || !Number.isFinite(duration)) return;
                 const progress = videoEl.currentTime / duration;
                 progressEvents.forEach(item => {
-            if (progress >= item.threshold) trackPlayableEvent(item.event);
+                    if (progress >= item.threshold) trackPlayableEvent(item.event);
                 });
                 if (progress >= 0.75) videoEl.removeEventListener('timeupdate', onTimeUpdate);
             };
@@ -520,8 +468,7 @@
             voiceAudio.pause();
             bgmAudio.pause();
             idleAudio.pause();
-            videoA.pause();
-            videoB.pause();
+            allVideos.forEach(v => safePause(v));
         }
 
         function prepareVideoForInlinePlayback(videoEl, muted = true, volume = 1) {
@@ -535,11 +482,20 @@
             else videoEl.removeAttribute('muted');
         }
 
+        function safePause(videoEl) {
+            videoEl.__wantsPlay = false;
+            videoEl.pause();
+        }
+
         function safePlay(videoEl) {
+            videoEl.__wantsPlay = true;
             const playPromise = videoEl.play();
             if (playPromise && typeof playPromise.catch === 'function') {
                 playPromise.catch(() => {
-                    const resume = () => videoEl.play().catch(() => {});
+                    const resume = () => {
+                        if (!videoEl.__wantsPlay) return;
+                        videoEl.play().catch(() => {});
+                    };
                     window.addEventListener('pointerdown', resume, { once: true });
                     window.addEventListener('touchstart', resume, { once: true, passive: true });
                     window.addEventListener('click', resume, { once: true });
@@ -552,7 +508,7 @@
             if (playPromise && typeof playPromise.catch === 'function') {
                 playPromise.catch(() => {
                     const resume = () => {
-                        if (audioEl === idleAudio && (!inIdleMode || hasPicked)) return;
+                        if (audioEl === idleAudio && (mode !== 'idle' || hasPicked)) return;
                         audioEl.play().catch(() => {});
                     };
                     window.addEventListener('pointerdown', resume, { once: true });
@@ -563,7 +519,7 @@
         }
 
         function startIdleAudio(restart = false) {
-            if (!inIdleMode || hasPicked) return;
+            if (mode !== 'idle' || hasPicked) return;
             idleAudio.loop = true;
             idleAudio.volume = 1;
             if (restart) {
@@ -660,22 +616,15 @@
             card.dataset.idx = idx;
             card.innerHTML = `<div class="character-label">${ch.name}</div>`;
 
-            card.addEventListener('click', (e) => {
+            const onTap = (e) => {
                 e.stopPropagation();
-                if (isAnimating) return;
+                if (mode !== 'idle') return;
                 const targetIdx = parseInt(card.dataset.idx);
                 if (targetIdx === currentIndex) return;
                 switchToCharacter(targetIdx);
-            });
-
-            // 触摸端：补一次移动端 tap 切换，防止部分 webview 不触发 click
-            card.addEventListener('touchend', (e) => {
-                e.stopPropagation();
-                if (isAnimating) return;
-                const targetIdx = parseInt(card.dataset.idx);
-                if (targetIdx === currentIndex) return;
-                switchToCharacter(targetIdx);
-            }, { passive: true });
+            };
+            card.addEventListener('click', onTap);
+            card.addEventListener('touchend', onTap, { passive: true });
             track.appendChild(card);
             cardEls.push(card);
         });
@@ -690,93 +639,53 @@
             cardEls[ri].classList.add('right');
         }
 
-        function crossfadeVideo(newSrc, onDone, noLoop, rate, muted = true, volume = 1) {
-            const front = getFront();
-            let back = getBack();
-            let hitWarm = false;
-
-            // 命中常驻热池：直接提升该元素，跳过 src/load()，零网络、零重新解码
-            const warm = warmPool.get(newSrc);
-            if (warm && warm !== front && warm !== back) {
-                const oldBack = back;
-                oldBack.pause();
-                oldBack.className = 'warm';
-                oldBack.style.cssText = '';
-                const oldSrc = oldBack.getAttribute('src');
-                if (oldSrc && characters.some(c => c.video === oldSrc || c.pickVideo === oldSrc) && !warmPool.has(oldSrc)) {
-                    warmPool.set(oldSrc, oldBack);
-                } else {
-                    oldBack.remove();
+        // 核心：三个角色视频常驻，切换只改可见性。
+        // 目标没就绪时保持旧画面继续播，绝不把没帧的元素切到前面（杜绝黑屏）。
+        function reconcile() {
+            if (mode !== 'idle') return;
+            if (desiredIndex === shownIndex) return;
+            const want = roleEls[desiredIndex];
+            if (want.readyState < 2) {
+                if (!want.__readyBound) {
+                    want.__readyBound = true;
+                    want.addEventListener('loadeddata', () => {
+                        want.__readyBound = false;
+                        if (mode === 'idle') reconcile();
+                    }, { once: true });
                 }
-                warm.className = 'back';
-                warm.style.cssText = '';
-                warm.addEventListener('timeupdate', handleSeamlessLoop);
-                if (frontIsA) videoB = warm; else videoA = warm;
-                back = warm;
-                warmPool.delete(newSrc);
-                hitWarm = true;
-            }
-            // back 本来就装着目标视频（例如切回上一个角色）时，不必重新 load()
-            if (back.getAttribute('src') === newSrc) hitWarm = true;
-
-            front.style.transition = '';
-            front.style.opacity = '';
-            front.style.zIndex = '';
-            back.style.transition = '';
-            back.style.opacity = '';
-            back.style.zIndex = '';
-            back.pause();
-            try { if (back.readyState >= 2 && back.currentTime > 0.05) back.currentTime = 0; } catch (e) {}
-            if (noLoop) back.removeAttribute('loop');
-            else back.setAttribute('loop', '');
-            prepareVideoForInlinePlayback(back, muted, volume);
-            back.playbackRate = rate || 1;
-            if (!hitWarm) {
-                back.src = newSrc;
-                back.load();
-            }
-            safePlay(back);
-
-            // 等后层真正有可渲染帧再叠化；等待期间旧画面继续播放，不黑屏。
-            // 用事件 + setTimeout 驱动，避免 rAF 在后台/节流时被冻结导致切换卡死。
-            let swapped = false;
-            const doSwap = () => {
-                if (swapped) return;
-                swapped = true;
-                back.classList.remove('back', 'warm');
-                back.classList.add('front');
-                front.classList.remove('front');
-                front.classList.add('back');
-                front.pause();
-                try { if (front.readyState >= 2 && front.currentTime > 0.05) front.currentTime = 0; } catch (e) {}
-                frontIsA = !frontIsA;
-                // 刚离开的角色回归热池，来回切换也能命中
-                const leaveSrc = front.getAttribute('src');
-                if (leaveSrc && characters.some(c => c.video === leaveSrc) && !warmPool.has(leaveSrc)) {
-                    front.style.opacity = '';
-                    front.style.zIndex = '';
-                    warmPool.set(leaveSrc, front);
+                if (!want.__waiting) {
+                    want.__waiting = true;
+                    let waited = 0;
+                    const poll = () => {
+                        if (!want.__waiting) return;
+                        if (want.readyState >= 2) {
+                            want.__waiting = false;
+                            if (mode === 'idle') reconcile();
+                            return;
+                        }
+                        waited += 60;
+                        // 仅在加载已异常停止时重触发，避免打断正常下载
+                        if (waited >= 1500 && want.readyState < 2 && want.networkState === 1) {
+                            try { want.load(); } catch (e) {}
+                        }
+                        setTimeout(poll, 60);
+                    };
+                    setTimeout(poll, 60);
                 }
-                if (onDone) setTimeout(onDone, 120);
-                else setTimeout(() => { isAnimating = false; }, 120);
-            };
-            const ready = () => back.readyState >= 2 || back.currentTime > 0;
-            if (ready()) {
-                trackDisplayedOnce();
-                doSwap();
-            } else {
-                const onReady = () => { trackDisplayedOnce(); doSwap(); };
-                back.addEventListener('loadeddata', onReady, { once: true });
-                back.addEventListener('canplay', onReady, { once: true });
-                back.addEventListener('playing', onReady, { once: true });
-                const t0 = Date.now();
-                const check = () => {
-                    if (swapped) return;
-                    if (ready() || Date.now() - t0 > 3500) { onReady(); return; }
-                    setTimeout(check, 16);
-                };
-                setTimeout(check, 16);
+                return;
             }
+            const old = roleEls[shownIndex];
+            try { if (want.currentTime > 0.05) want.currentTime = 0; } catch (e) {}
+            prepareVideoForInlinePlayback(want, true, 1);
+            want.playbackRate = characters[desiredIndex].rate || 1;
+            safePlay(want);
+            want.classList.add('active');
+            if (old) {
+                old.classList.remove('active');
+                safePause(old);
+            }
+            shownIndex = desiredIndex;
+            trackDisplayedOnce();
         }
 
         function switchByDirection(dir) {
@@ -784,70 +693,19 @@
             switchToCharacter(targetIdx);
         }
 
-        let pendingSwitch = null;
         function switchToCharacter(targetIdx) {
-            if (hasPicked || targetIdx === currentIndex) return;
-            if (isAnimating) { pendingSwitch = targetIdx; return; }
-            isAnimating = true;
+            if (mode !== 'idle' || targetIdx === currentIndex) return;
+            currentIndex = targetIdx;
+            desiredIndex = targetIdx;
+            applyPositions(currentIndex);
             dialogueOverlay.classList.remove('visible');
             resetAudio();
             startIdleAudio(false);
-            seamlessPreloaded = false;
-            currentIndex = targetIdx;
-            applyPositions(currentIndex);
-            inIdleMode = true;
-            currentIdleSrc = characters[currentIndex].video;
-            crossfadeVideo(currentIdleSrc, () => {
-                isAnimating = false;
-                if (pendingSwitch !== null) {
-                    const t = pendingSwitch; pendingSwitch = null;
-                    if (t !== currentIndex) switchToCharacter(t);
-                }
-            }, false, characters[currentIndex].rate);
+            reconcile();
         }
 
         prevBtn.addEventListener('click', () => switchByDirection(-1));
         nextBtn.addEventListener('click', () => switchByDirection(1));
-
-        // 无缝循环
-        function handleSeamlessLoop() {
-            const front = getFront();
-            if (!inIdleMode || isAnimating || seamlessPreloaded) return;
-            if (front.duration && front.currentTime > front.duration - 0.3) {
-                seamlessPreloaded = true;
-                const back = getBack();
-                back.src = currentIdleSrc;
-                prepareVideoForInlinePlayback(back, true, 1);
-                back.playbackRate = characters[currentIndex].rate || 1;
-                back.currentTime = 0;
-                back.style.transition = 'none';
-                front.style.transition = 'none';
-                safePlay(back);
-                // 等待后层真正渲染一帧再瞬时切（setTimeout 驱动，避免后台节流时 rAF 冻结）
-                const t0 = Date.now();
-                const waitForFrame = () => {
-                    if (back.readyState >= 2 || back.currentTime > 0 || Date.now() - t0 > 3000) {
-                        back.muted = true;
-                        back.volume = 1;
-                        back.style.opacity = '1';
-                        back.style.zIndex = '2';
-                        front.style.opacity = '0';
-                        front.style.zIndex = '1';
-                        frontIsA = !frontIsA;
-                        seamlessPreloaded = false;
-                        setTimeout(() => {
-                            back.style.transition = '';
-                            front.style.transition = '';
-                        }, 16);
-                    } else {
-                        setTimeout(waitForFrame, 16);
-                    }
-                };
-                setTimeout(waitForFrame, 16);
-            }
-        }
-        videoA.addEventListener('timeupdate', handleSeamlessLoop);
-        videoB.addEventListener('timeupdate', handleSeamlessLoop);
 
         // 滑动支持（左右滑动切换）
         let swipeStartX = 0;
@@ -861,7 +719,6 @@
             }
         }, { passive: true });
 
-        // 双按钮与单按钮切换
         function showDualButtons() {
             pickBtn.style.display = 'none';
             pickBtn.classList.remove('cta-single');
@@ -876,37 +733,32 @@
             hasPicked = false;
         }
 
-        // 播完后定格在最后一帧，不许切换
         function onPickEnded() {
-            const front = getFront();
-            front.removeEventListener('ended', onPickEnded);
             try {
-                if (front.duration && Number.isFinite(front.duration)) {
-                    front.currentTime = Math.max(0, front.duration - 0.04);
+                if (pickVideo.duration && Number.isFinite(pickVideo.duration)) {
+                    pickVideo.currentTime = Math.max(0, pickVideo.duration - 0.04);
                 }
             } catch (e) {}
-            front.pause();
+            safePause(pickVideo);
             stopBgmFade();
             bgmAudio.pause();
             bgmAudio.volume = 1;
             dialogueOverlay.classList.remove('visible');
+            mode = 'endcard';
             hasPicked = true;
-            isAnimating = false;
             trackPlayableEvent('CHALLENGE_SOLVED');
             trackPlayableEvent('ENDCARD_SHOWN');
         }
 
         // Pick 按钮
         function doPick() {
-            if (isAnimating || hasPicked) return;
+            if (mode !== 'idle' || hasPicked) return;
             const ch = characters[currentIndex];
             const session = ++pickSession;
             trackPlayableEvent('CHALLENGE_STARTED');
-            isAnimating = true;
+            mode = 'pick';
             hasPicked = true;
             showDualButtons();
-            inIdleMode = false;
-            seamlessPreloaded = false;
             stopIdleAudio(true);
             resetAudio();
             if (ch.voice) {
@@ -916,11 +768,9 @@
                 voiceAudio.volume = 0;
                 voiceAudio.muted = false;
                 voiceAudio.load();
-                // 必须在 PICK 点击这个用户手势里先启动音频；外部浏览器会拦截延迟后的首次 play。
                 voiceAudio.play().catch(() => {});
             }
 
-            // 台词和配音：气泡出现时把已经启动的配音拉回开头并放出声音。
             const dialogueDelay = ch.dialogueDelay ?? 700;
             dialogueText.textContent = ch.line;
             dialogueTimer = setTimeout(() => {
@@ -945,31 +795,48 @@
 
             const pickMuted = !ch.useVideoAudio;
             const pickVolume = ch.useVideoAudio ? (ch.videoAudioVolume ?? 1) : 1;
-            crossfadeVideo(ch.pickVideo, () => {
-                const front = getFront();
-                attachChallengeProgress(front);
-                if (ch.bgm && !ch.bgmLoop) scheduleBgmFade(front);
-                front.addEventListener('ended', onPickEnded, { once: true });
-                isAnimating = false;
-            }, true, undefined, pickMuted, pickVolume);
+            prepareVideoForInlinePlayback(pickVideo, pickMuted, pickVolume);
+            pickVideo.removeAttribute('loop');
+            pickVideo.src = ch.pickVideo;
+            try { pickVideo.currentTime = 0; } catch (e) {}
+            pickVideo.load();
+            safePlay(pickVideo);
+
+            // pick 视频没就绪前保持角色画面，不黑屏
+            const reveal = () => {
+                if (mode !== 'pick') return;
+                roleEls.forEach(v => { v.classList.remove('active'); safePause(v); });
+                pickVideo.classList.add('active');
+                attachChallengeProgress(pickVideo);
+                if (ch.bgm && !ch.bgmLoop) scheduleBgmFade(pickVideo);
+            };
+            if (pickVideo.readyState >= 2) reveal();
+            else pickVideo.addEventListener('loadeddata', reveal, { once: true });
+            pickVideo.addEventListener('ended', onPickEnded, { once: true });
         }
 
-        // Try Again - 叠化回 idle，恢复浏览
+        // Try Again - 回到 idle，角色视频一直常驻，直接恢复
         function doRetry() {
-            if (isAnimating) return;
-            isAnimating = true;
+            if (mode === 'idle') return;
+            mode = 'idle';
             hasPicked = false;
             dialogueOverlay.classList.remove('visible');
             resetAudio();
-            inIdleMode = true;
-            currentIdleSrc = characters[currentIndex].video;
-            seamlessPreloaded = false;
             pickSession++;
+            safePause(pickVideo);
+            pickVideo.classList.remove('active');
             showSingleButton();
-            crossfadeVideo(currentIdleSrc, () => {
-                isAnimating = false;
-                startIdleAudio(true);
-            }, false, characters[currentIndex].rate);
+            const want = roleEls[currentIndex];
+            roleEls.forEach(v => {
+                if (v !== want) { v.classList.remove('active'); safePause(v); }
+            });
+            prepareVideoForInlinePlayback(want, true, 1);
+            want.playbackRate = characters[currentIndex].rate || 1;
+            safePlay(want);
+            want.classList.add('active');
+            shownIndex = currentIndex;
+            desiredIndex = currentIndex;
+            startIdleAudio(true);
         }
 
         // Play Now - 跳到商店
@@ -997,69 +864,27 @@
             if (e.key === 'ArrowRight') switchByDirection(1);
         });
 
-        // 初始化
-        currentIdleSrc = characters[0].video;
-        inIdleMode = true;
+        // 初始化：src 已写在 HTML 里，浏览器从解析阶段就开始并行缓冲三个角色视频。
+        // 不再用 play() 预热（play 在无数据时会挂起并连带挂起资源加载）。
         applyPositions(0);
+        roleEls.forEach((v, i) => {
+            prepareVideoForInlinePlayback(v, true, 1);
+            v.playbackRate = characters[i].rate || 1;
+        });
+        const first = roleEls[0];
+        first.classList.add('active');
+        safePlay(first);
 
-        // 常驻热视频池：三个角色的 idle 视频各占一个已解码元素，切换零等待。
-        // 顺序按"相邻优先"，pick 视频（最大 25MB）排到最后且间隔更长，绝不抢首屏/切换带宽。
-        let preloadScheduled = false;
-        function schedulePreload() {
-            if (preloadScheduled) return;
-            preloadScheduled = true;
-            const n = characters.length;
-            const order = [];
-            for (let d = 1; d < n; d++) {
-                order.push(characters[(currentIndex + d) % n].video);
-                order.push(characters[(currentIndex - d + n) % n].video);
-            }
-            const idleList = [];
-            order.forEach(src => { if (src !== currentIdleSrc && !idleList.includes(src)) idleList.push(src); });
-            const pickList = characters.map(ch => ch.pickVideo);
-            const queue = idleList.concat(pickList);
-            let i = 0;
-            const next = () => {
-                if (i >= queue.length) return;
-                const src = queue[i++];
-                if (!warmPool.has(src)) warmPool.set(src, makeWarmEl(src, i <= idleList.length));
-                if (i === idleList.length) {
-                    // 就绪复查：仍只有 metadata 的角色视频再触发一次解码
-                    setTimeout(() => {
-                        idleList.forEach(k => {
-                            const v = warmPool.get(k);
-                            if (v && v.readyState < 2) {
-                                const pr = v.play();
-                                if (pr && typeof pr.catch === 'function') pr.catch(() => {});
-                            }
-                        });
-                    }, 2500);
-                }
-                setTimeout(next, i <= idleList.length ? 350 : 3000);
-            };
-            setTimeout(next, 300);
-        }
-
-        videoA.src = currentIdleSrc;
-        videoA.setAttribute('loop', '');
-        prepareVideoForInlinePlayback(videoA, true, 1);
-        prepareVideoForInlinePlayback(videoB, true, 1);
-        videoA.playbackRate = characters[0].rate || 1;
-        videoA.load();
-        safePlay(videoA);
-
-        // 画面先就绪再放声音，消除声画不同步；同时启动低优先级预热
+        // 画面先就绪再放 idle 声音
         let firstFrameDone = false;
         const onFirstFrame = () => {
             if (firstFrameDone) return;
             firstFrameDone = true;
             startIdleAudio(true);
-            schedulePreload();
         };
-        videoA.addEventListener('loadeddata', onFirstFrame, { once: true });
-        videoA.addEventListener('playing', onFirstFrame, { once: true });
-        setTimeout(onFirstFrame, 3000); // 兜底：极端慢速下也不至于完全没声音
-        setTimeout(schedulePreload, 1500); // 兜底：首帧慢时也不推迟热视频池的建立
+        first.addEventListener('loadeddata', onFirstFrame, { once: true });
+        first.addEventListener('playing', onFirstFrame, { once: true });
+        setTimeout(onFirstFrame, 3000);
         trackDisplayedOnce();
 
         document.addEventListener('visibilitychange', () => {
