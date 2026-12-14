@@ -307,7 +307,14 @@ if (!tokenParam) {
         renderAll();
         document.getElementById('loading-overlay').style.display = 'none';
       };
-      s.onerror = () => showErr('<p>作品数据加载失败，请检查链接是否有效</p>');
+      s.onerror = () => {
+        // R2 域名在部分网络下会被 DNS 污染，自动回退到仓库内副本
+        const fb = document.createElement('script');
+        fb.src = 'data/works-' + hash + '.js';
+        fb.onload = s.onload;
+        fb.onerror = () => showErr('<p>作品数据加载失败，请检查链接是否有效</p>');
+        document.head.appendChild(fb);
+      };
       document.head.appendChild(s);
     } catch(e) {
       showErr('<p>作品数据加载失败，请检查链接是否有效</p>');
