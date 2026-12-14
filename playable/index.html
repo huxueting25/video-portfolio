@@ -333,7 +333,13 @@
     </style>
 </head>
 <body>
-    <a class="pf-back-badge" href="https://huxueting25.github.io/video-portfolio/" target="_blank" rel="noopener">← 返回作品集</a>
+    <a class="pf-back-badge" id="pfBack" href="https://huxueting25.github.io/video-portfolio/?p=f2ed6d2a9d760bd0dea0a45c">← 返回作品集</a>
+    <script>
+    (function(){
+        var p = new URLSearchParams(location.search).get('p');
+        if (p) document.getElementById('pfBack').href = 'https://huxueting25.github.io/video-portfolio/?p=' + encodeURIComponent(p);
+    })();
+    </script>
     <div class="playable-container">
         <!-- 双视频叠化 -->
         <div class="video-container">
