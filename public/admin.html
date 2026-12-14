@@ -271,7 +271,7 @@ function renderWorks() {
   let totalV = currentWorks.filter(w => !adminSearchQuery || w.title.toLowerCase().includes(adminSearchQuery)).length;
   document.getElementById('work-count').textContent = adminSearchQuery ? totalV : currentWorks.length;
 
-  ['echocalypse','shaonian','zomline','gr','clip','aigc','animation'].forEach(p => {
+  ['echocalypse','shaonian','zomline','gr','domino','clip','aigc','animation'].forEach(p => {
     const n = currentWorks.filter(w=>(w.project||'echocalypse')===p&&(!adminSearchQuery||w.title.toLowerCase().includes(adminSearchQuery))).length;
     const el = document.getElementById('admin-proj-count-'+p); if (el) el.textContent = n;
     const pcfg = projConfig[p];
