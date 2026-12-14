@@ -258,6 +258,7 @@ window.__EMBEDDED_SECTION_ORDER__ = ["buyAd","aigc","animation","clip"];
 <script>
 const params = new URLSearchParams(window.location.search);
 const tokenParam = params.get('p') || params.get('s');
+let ringAngle = 0, ringDragging = false, ringStartX = 0, ringStartAngle = 0;
 const tokenKey = params.get('p') ? 'p' : 's';
 let allWorks = [];
 let searchQuery = '';
@@ -518,7 +519,6 @@ function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-let ringAngle = 0, ringDragging = false, ringStartX = 0, ringStartAngle = 0;
 
 function buildRing() {
   const track = document.getElementById('ringTrack');
