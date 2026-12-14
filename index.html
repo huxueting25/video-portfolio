@@ -121,6 +121,14 @@
             <span class="side-count" id="proj-count-gr">0</span>
           </div>
         </div>
+        <div class="side-project">
+          <div class="side-proj-header" onclick="toggleAndScroll('domino')">
+            <svg class="proj-arrow" id="proj-arrow-domino" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+            <span class="proj-dot" style="background:#f472b6;"></span>
+            Domino Café
+            <span class="side-count" id="proj-count-domino">0</span>
+          </div>
+        </div>
       </div>
     </div>
     <!-- 影视混剪 -->
@@ -155,17 +163,6 @@
       <div class="side-sub-items hidden" id="cat-sub-animation">
         <a class="side-link sub" href="#section-animation-3d" data-proj="animation" data-cat="3d" onclick="scrollToSection('animation','3d'); return false;"> 🧊 三维 <span class="side-count" id="side-count-animation-3d">0</span></a>
         <a class="side-link sub" href="#section-animation-2d" data-proj="animation" data-cat="2d" onclick="scrollToSection('animation','2d'); return false;"> 🎨 二维 <span class="side-count" id="side-count-animation-2d">0</span></a>
-      </div>
-    </div>
-    <!-- Domino Café -->
-    <div class="side-category" data-section="domino">
-      <div class="side-cat-header" onclick="toggleCategory('domino')">
-        <svg class="cat-arrow" id="cat-arrow-domino" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
-        <span class="cat-label">Domino Café</span>
-        <span class="side-count" id="cat-count-domino">0</span>
-      </div>
-      <div class="side-sub-items hidden" id="cat-sub-domino">
-        <a class="side-link sub" href="#section-domino" data-proj="domino" onclick="scrollToSection('domino'); return false;"> 全部作品 <span class="side-count" id="proj-count-domino">0</span></a>
       </div>
     </div>
   </nav>
@@ -262,7 +259,7 @@ let allWorks = [];
 let searchQuery = '';
 let vidCounter = 0;
 let activeProj = 'echocalypse', activeCat = 'EN';
-let sectionOrder = ['buyAd', 'clip', 'aigc', 'animation', 'domino'];
+let sectionOrder = ['buyAd', 'clip', 'aigc', 'animation'];
 
 const projConfig = {
   echocalypse: { label: '绯色回响', icon: '🎮', subs: ['EN','JP','CN','KR'] },
@@ -279,7 +276,7 @@ const animCatConfig = { '3d':{label:'三维',icon:'🧊'}, '2d':{label:'二维',
 
 // 折叠状态：默认全部折叠，访客自行点开
 const collapsed = {}; // { 'echocalypse': {EN:true,JP:true,...}, 'shaonian': false, ... }
-const blockCollapsed = { buyAd: true, echocalypse: true, shaonian: true, zomline: true, gr: true, clipCat: true, aigcCat: true, animationCat: true, dominoCat: true };
+const blockCollapsed = { buyAd: true, echocalypse: true, shaonian: true, zomline: true, gr: true, domino: true, clipCat: true, aigcCat: true, animationCat: true };
 Object.keys(projConfig).forEach(p => {
   const cfg = projConfig[p];
   collapsed[p] = cfg.subs ? Object.fromEntries(cfg.subs.map(c => [c, true])) : false;
@@ -347,12 +344,11 @@ function renderAll() {
   document.getElementById('search-bar').style.display = allWorks.length > 0 ? 'block' : 'none';
 
   // 更新计数学 - category + project
-  const buyAdTotal = countProj('echocalypse')+countProj('shaonian')+countProj('zomline')+countProj('gr');
+  const buyAdTotal = countProj('echocalypse')+countProj('shaonian')+countProj('zomline')+countProj('gr')+countProj('domino');
   document.getElementById('cat-count-buyAd').textContent = buyAdTotal;
   document.getElementById('cat-count-clip').textContent = countProj('clip');
   document.getElementById('cat-count-aigc').textContent = countProj('aigc');
   document.getElementById('cat-count-animation').textContent = countProj('animation');
-  document.getElementById('cat-count-domino').textContent = countProj('domino');
   ['echocalypse','shaonian','zomline','gr','clip','aigc','domino'].forEach(p => {
     document.getElementById('proj-count-'+p).textContent = countProj(p);
     const cfg = projConfig[p];
@@ -369,7 +365,7 @@ function renderAll() {
   if (sec === 'buyAd') {
   // ===== 买量广告 =====
   html += '<div class="proj-block" id="top-buyAd"><div class="proj-block-header" onclick="toggleProjBlock(\'buyAd\')"><div class="section-header-left"><h2 class="proj-block-label cat-label">买量广告</h2><span class="proj-block-count">'+buyAdTotal+' 个作品</span></div><div class="proj-toggle" id="proj-toggle-buyAd"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></div></div><div class="proj-block-body'+(blockCollapsed.buyAd?' collapsed':'')+'" id="proj-body-buyAd">';
-  ['echocalypse','shaonian','zomline','gr'].forEach(proj => {
+  ['echocalypse','shaonian','zomline','gr','domino'].forEach(proj => {
     const pcfg = projConfig[proj];
     const projWorks = allWorks.filter(w => (w.project||'echocalypse')===proj && (!searchQuery || w.title.toLowerCase().includes(searchQuery)));
     html += '<div class="proj-block" id="block-'+proj+'" data-proj="'+proj+'">';
@@ -426,13 +422,6 @@ function renderAll() {
   html += anim2d.length===0 ? '<p class="section-empty">暂无二维作品</p>' : anim2d.map(w => renderCard(w)).join('');
   html += '</div></section>';
   html += '</div></div>';
-  } else if (sec === 'domino') {
-  // ===== Domino Café =====
-  const dominoWorks = allWorks.filter(w => (w.project||'echocalypse')==='domino' && (!searchQuery || w.title.toLowerCase().includes(searchQuery))).sort((a,b)=>a.order-b.order);
-  html += '<section class="cat-section cat-flat" id="section-domino" data-proj="domino">';
-  html += '<div class="proj-block"><div class="proj-block-header" onclick="toggleProjBlock(\'dominoCat\')"><div class="section-header-left"><h2 class="proj-block-label cat-label">Domino Café</h2><span class="proj-block-count">'+dominoWorks.length+' 个作品</span></div><div class="proj-toggle" id="proj-toggle-dominoCat"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></div></div><div class="proj-block-body'+(blockCollapsed.dominoCat?' collapsed':'')+'" id="proj-body-dominoCat">';
-  html += dominoWorks.length===0 ? '<p class="section-empty">暂无作品</p>' : dominoWorks.map(w => renderCard(w)).join('');
-  html += '</div></div></section>';
   }
   });
 
@@ -659,7 +648,7 @@ function toggleAndScroll(proj) {
   const tb = document.getElementById('proj-body-'+topBlock);
   if (tb && tb.classList.contains('collapsed')) applyBlock(topBlock, false);
   // 折叠其他项目块（保留标题，内容收起）
-  ['echocalypse','shaonian','zomline','gr'].forEach(p => {
+  ['echocalypse','shaonian','zomline','gr','domino'].forEach(p => {
     if (p !== proj && document.getElementById('proj-body-'+p)) applyBlock(p, true);
   });
   // 切换目标项目块：展开 ⇄ 折叠
